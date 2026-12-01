@@ -221,3 +221,30 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ============================================================
+# Mini-C Compiler 项目补充
+# ============================================================
+
+# 编译器输出产物（保留 output/.gitkeep 以维持目录结构）
+output/*
+!output/.gitkeep
+
+# 操作系统生成的文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / 编辑器本地配置
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude Code 本地设置（团队共享配置可另行提交）
+.claude/settings.local.json
+
+# 可选 LLVM 路线产生的目标文件 / 可执行文件
+*.o
+*.obj
+*.exe
