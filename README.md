@@ -73,5 +73,6 @@ python run_all.py
 
 ## 文档
 
+- [docs/interface_contract.md](docs/interface_contract.md)：各阶段接口契约（Token / AST / IR 格式、模块 API、错误处理与输出文件约定）。
 - `docs/`：项目设计文档与相关说明。
 - `编译原理-期末项目(2026).pdf`：课程项目任务书（含 mini-C 词法与语法规则附录）。
