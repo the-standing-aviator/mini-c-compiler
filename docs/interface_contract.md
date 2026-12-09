@@ -1,6 +1,6 @@
 # Mini-C 编译器阶段接口契约
 
-> 版本：v0.1（2026-12-01）
+> 版本：v0.2（2026-12-09）
 > 状态：草案，实现前由全组确认
 > 适用范围：`src/lexer/`、`src/parser/`、`src/irgen/` 之间的数据与 API 约定
 
@@ -34,8 +34,8 @@ Token 流 (list[Token])
 | 位置信息 | 行号、列号均从 **1** 开始；列按字符计 |
 | 错误信息 | 中文提示 + 原始词素/位置，参见第 6 节 |
 | JSON 输出 | UTF-8 编码，`ensure_ascii=False`，缩进 2 空格 |
-| 共享代码 | 跨阶段复用的类型与工具放在 `common/` |
-| 模块导入 | `run_all.py` 已将 `src/` 加入 `sys.path`，阶段间使用 `lexer`、`parser`、`irgen` 顶层包名导入 |
+| 共享代码 | 跨阶段复用的类型与工具放在 `src/common/` |
+| 模块导入 | `run_all.py` 已将 `src/` 加入 `sys.path`，阶段间使用 `lexer`、`parser`、`irgen`、`common` 顶层包名导入，例如 `from common.token import Token` |
 
 ## 3. 词法分析阶段（`src/lexer/`）
 
@@ -63,6 +63,7 @@ def build_lexer(rules_path: str | Path) -> Lexer:
 ### 3.2 Token 数据结构
 
 ```python
+# src/common/token.py
 @dataclass(frozen=True)
 class Token:
     type: str          # Token 类型，见 3.3 节
@@ -72,6 +73,9 @@ class Token:
 
     def to_dict(self) -> dict: ...
 ```
+
+`src/common/token.py` 同时导出契约 3.3 节全部 Token 类型的字符串常量
+（`KW_INT`、`IDENT`、`OP_PLUS`……）以及集合 `TOKEN_TYPES`，供各阶段与契约测试引用。
 
 序列化示例：
 
@@ -360,5 +364,6 @@ output/<program>/
 | 版本 | 日期 | 变更说明 |
 | ---- | ---- | -------- |
 | v0.1 | 2026-12-01 | 初稿：定义 Token、AST、IR 格式与模块 API |
+| v0.2 | 2026-12-09 | 共享代码目录由 `common/` 调整为 `src/common/`，使 `run_all.py` 现有的 `sys.path` 设置即可导入；补充 `common.token` 导出 Token 类型常量与 `TOKEN_TYPES` 的说明 |
 
 修改本契约时，需同步更新本表、相关测试和 README。

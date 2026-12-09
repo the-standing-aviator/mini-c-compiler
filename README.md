@@ -29,11 +29,11 @@
 mini-c-compiler/
 ├── README.md
 ├── docs/              # 设计文档与说明
-├── common/            # 各阶段共用的数据结构与工具
 ├── rules/
 │   ├── lex_rules.txt  # 词法规则（正规文法）
 │   └── grammar.txt    # 语法规则（上下文无关文法）
 ├── src/
+│   ├── common/        # 各阶段共用的数据结构与工具
 │   ├── lexer/         # 词法分析器（生成器）
 │   ├── parser/        # 语法分析器（生成器）
 │   └── irgen/         # 中间代码生成器
