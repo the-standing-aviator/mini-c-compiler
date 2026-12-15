@@ -1,5 +1,54 @@
-# Mini-C 文法规则（BNF）
+# Mini-C 文法规则（BNF，LL(1) 形式）
 #
-# 格式：<非终结符> ::= <产生式>
+# 格式：<非终结符> ::= <产生式> [| <产生式> ...]，以 # 开头的行是注释。
+# 注意：一条产生式必须写在一行内，续行不支持。
 #
-# TODO: 待补充具体文法
+# 终结符写法：
+#   "..."   按词素（Token.value）匹配，例如 "int"、";"、"+"
+#   大写名  按 Token 类型匹配，例如 IDENT、NUMBER、SEMI
+#   eps       空产生式（也可写 epsilon 以及上述两种的大写形式），必须单独占一个备选式
+#
+# 本文件已写成 LL(1) 形式（无左递归、无公共前缀），因此能直接建出预测分析表。
+# 若改回左递归写法，src/parser/transform.py 会自动改写文法，但 actions.py 里的语义
+# 动作按 (左部, 右部) 精确匹配，需要同步调整。
+#
+# 语言特性对应：
+#   - 声明 / 赋值 / 块 / if-else / while / read / write
+#   - 算术 + - * / ，关系 < > == != <= >=
+#   - 关系运算只出现在 if / while 的条件里（cond），且不允许连续比较（a < b < c）
+#   - else 与最近的未匹配 if 配对：见 src/parser/table.py 的冲突消解说明
+
+program       ::= stmt_list
+
+stmt_list     ::= stmt stmt_list | eps
+
+stmt          ::= block | var_decl | assign | if_stmt | while_stmt | read_stmt | write_stmt
+
+block         ::= "{" stmt_list "}"
+
+var_decl      ::= "int" IDENT var_decl_tail
+var_decl_tail ::= "=" expr ";" | ";"
+
+assign        ::= IDENT "=" expr ";"
+
+if_stmt       ::= "if" "(" cond ")" stmt if_tail
+if_tail       ::= "else" stmt | eps
+
+while_stmt    ::= "while" "(" cond ")" stmt
+
+read_stmt     ::= "read" "(" IDENT ")" ";"
+write_stmt    ::= "write" "(" expr ")" ";"
+
+cond          ::= expr cond_tail
+cond_tail     ::= rel_op expr | eps
+rel_op        ::= "<" | ">" | "==" | "!=" | "<=" | ">="
+
+expr          ::= term expr_tail
+expr_tail     ::= add_op term expr_tail | eps
+add_op        ::= "+" | "-"
+
+term          ::= factor term_tail
+term_tail     ::= mul_op factor term_tail | eps
+mul_op        ::= "*" | "/"
+
+factor        ::= NUMBER | IDENT | "(" expr ")"
