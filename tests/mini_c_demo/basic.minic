@@ -1,0 +1,15 @@
+int x;
+int sum = 0;
+
+read(x);
+
+while (x > 0) {
+    if (x > 2) {
+        sum = sum + x;
+    } else {
+        sum = sum + 1;
+    }
+    x = x - 1;
+}
+
+write(sum);
