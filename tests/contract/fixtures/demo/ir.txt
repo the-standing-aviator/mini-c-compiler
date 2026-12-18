@@ -1,0 +1,9 @@
+x = 1
+L0:
+%t0 = x < 10
+ifFalse %t0 goto L1
+%t1 = x + 1
+x = %t1
+goto L0
+L1:
+write x

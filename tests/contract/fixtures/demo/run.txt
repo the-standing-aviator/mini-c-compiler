@@ -1,0 +1,7 @@
+# stdin
+# stdout
+10
+# variables
+x=10
+# steps
+49
