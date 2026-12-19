@@ -1,0 +1,84 @@
+{
+  "kind": "Program",
+  "line": 1,
+  "column": 1,
+  "statements": [
+    {
+      "kind": "VarDecl",
+      "line": 1,
+      "column": 1,
+      "name": "x",
+      "init": {
+        "kind": "Number",
+        "line": 1,
+        "column": 9,
+        "value": 1
+      }
+    },
+    {
+      "kind": "While",
+      "line": 2,
+      "column": 1,
+      "condition": {
+        "kind": "BinaryOp",
+        "line": 2,
+        "column": 8,
+        "op": "<",
+        "left": {
+          "kind": "Identifier",
+          "line": 2,
+          "column": 8,
+          "name": "x"
+        },
+        "right": {
+          "kind": "Number",
+          "line": 2,
+          "column": 12,
+          "value": 10
+        }
+      },
+      "body": {
+        "kind": "Block",
+        "line": 2,
+        "column": 16,
+        "statements": [
+          {
+            "kind": "Assign",
+            "line": 3,
+            "column": 5,
+            "name": "x",
+            "value": {
+              "kind": "BinaryOp",
+              "line": 3,
+              "column": 9,
+              "op": "+",
+              "left": {
+                "kind": "Identifier",
+                "line": 3,
+                "column": 9,
+                "name": "x"
+              },
+              "right": {
+                "kind": "Number",
+                "line": 3,
+                "column": 13,
+                "value": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Write",
+      "line": 5,
+      "column": 1,
+      "value": {
+        "kind": "Identifier",
+        "line": 5,
+        "column": 7,
+        "name": "x"
+      }
+    }
+  ]
+}
