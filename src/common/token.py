@@ -4,9 +4,9 @@
 语法分析（src/parser）之间的接口契约。任何修改都必须同步更新
 docs/interface_contract.md 第 3.2、3.3 节，并经全组确认。
 
-契约依据：docs/interface_contract.md v0.1
-- 3.2 节 Token 数据结构：type / value / line / column，frozen dataclass
-- 3.3 节 Token 类型表：25 种类型
+契约依据：docs/interface_contract.md v0.3 §3.1、§4
+- Token 数据结构：type / value / line / column，frozen dataclass
+- 26 种 Token 类型（含 EOF）与 TOKEN_LEXEMES、KEYWORDS 查找表
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Final
 
 # ---------------------------------------------------------------------------
-# Token 类型常量（契约 3.3 节）
+# Token 类型常量（契约 §4）
 #
 # 命名与契约表格逐项对应，不得私自增删或改名。
 # ---------------------------------------------------------------------------
@@ -53,6 +53,7 @@ OP_ASSIGN: Final[str] = "OP_ASSIGN"
 
 # 分隔符
 SEMI: Final[str] = "SEMI"
+COMMA: Final[str] = "COMMA"
 LPAREN: Final[str] = "LPAREN"
 RPAREN: Final[str] = "RPAREN"
 LBRACE: Final[str] = "LBRACE"
@@ -62,7 +63,7 @@ RBRACE: Final[str] = "RBRACE"
 EOF: Final[str] = "EOF"
 
 
-# 契约 3.3 节列出的全部 Token 类型，供契约测试与校验使用。
+# 契约 §4 列出的全部 Token 类型，供契约测试与校验使用。
 TOKEN_TYPES: Final[frozenset[str]] = frozenset(
     {
         KW_INT,
@@ -85,6 +86,7 @@ TOKEN_TYPES: Final[frozenset[str]] = frozenset(
         OP_GE,
         OP_ASSIGN,
         SEMI,
+        COMMA,
         LPAREN,
         RPAREN,
         LBRACE,
@@ -92,6 +94,46 @@ TOKEN_TYPES: Final[frozenset[str]] = frozenset(
         EOF,
     }
 )
+
+# 类型 → 固定词素；IDENT、NUMBER、EOF 不固定为单个词素，对应 None。
+TOKEN_LEXEMES: Final[dict[str, str | None]] = {
+    KW_INT: "int",
+    KW_IF: "if",
+    KW_ELSE: "else",
+    KW_WHILE: "while",
+    KW_READ: "read",
+    KW_WRITE: "write",
+    IDENT: None,
+    NUMBER: None,
+    OP_PLUS: "+",
+    OP_MINUS: "-",
+    OP_MUL: "*",
+    OP_DIV: "/",
+    OP_LT: "<",
+    OP_GT: ">",
+    OP_EQ: "==",
+    OP_NE: "!=",
+    OP_LE: "<=",
+    OP_GE: ">=",
+    OP_ASSIGN: "=",
+    SEMI: ";",
+    COMMA: ",",
+    LPAREN: "(",
+    RPAREN: ")",
+    LBRACE: "{",
+    RBRACE: "}",
+    EOF: None,
+}
+
+# 关键字词素 → Token 类型。关键字区分大小写。
+KEYWORDS: Final[dict[str, str]] = {
+    "int": KW_INT,
+    "if": KW_IF,
+    "else": KW_ELSE,
+    "while": KW_WHILE,
+    "read": KW_READ,
+    "write": KW_WRITE,
+}
 
 
 # ---------------------------------------------------------------------------

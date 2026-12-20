@@ -1,9 +1,10 @@
 """Token 数据结构的契约测试。
 
-验证 ``src/common/token.py`` 符合 docs/interface_contract.md 第 3.2、3.3 节：
+验证 ``src/common/token.py`` 符合 docs/interface_contract.md v0.3 §3.1、§4：
 - Token 为 frozen dataclass，字段为 type / value / line / column；
 - ``to_dict()`` 输出契约约定的四个键；
-- 导出的 Token 类型常量与契约 3.3 节表格逐项一致。
+- 导出的 Token 类型常量与契约 §4 表格逐项一致；
+- TOKEN_LEXEMES、KEYWORDS 查找表符合契约。
 
 运行方式（项目根目录）::
 
@@ -22,7 +23,12 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[2] / "src"
 sys.path.insert(0, str(SRC))
 
-from common.token import TOKEN_TYPES, Token  # noqa: E402
+from common.token import (  # noqa: E402
+    KEYWORDS,
+    TOKEN_LEXEMES,
+    TOKEN_TYPES,
+    Token,
+)
 
 
 # 契约 3.3 节「Token 类型表」列出的全部类型，逐字抄录用于比对
@@ -54,6 +60,7 @@ CONTRACT_TOKEN_TYPES = {
     "OP_ASSIGN",
     # 分隔符
     "SEMI",
+    "COMMA",
     "LPAREN",
     "RPAREN",
     "LBRACE",
@@ -64,7 +71,7 @@ CONTRACT_TOKEN_TYPES = {
 
 
 class TokenContractTest(unittest.TestCase):
-    """Token 结构与契约 3.2 节的一致性。"""
+    """Token 结构与契约 §3.1 的一致性。"""
 
     def test_fields(self) -> None:
         """字段顺序与名称必须是 type / value / line / column。"""
@@ -117,12 +124,12 @@ class TokenContractTest(unittest.TestCase):
 
 
 class TokenTypesContractTest(unittest.TestCase):
-    """TOKEN_TYPES 集合与契约 3.3 节的一致性。"""
+    """TOKEN_TYPES 集合与契约 §4 的一致性。"""
 
     def test_count(self) -> None:
-        """契约共列出 25 种 Token 类型。"""
-        self.assertEqual(len(CONTRACT_TOKEN_TYPES), 25)
-        self.assertEqual(len(TOKEN_TYPES), 25)
+        """契约共列出 26 种 Token 类型（含 EOF）。"""
+        self.assertEqual(len(CONTRACT_TOKEN_TYPES), 26)
+        self.assertEqual(len(TOKEN_TYPES), 26)
 
     def test_no_missing_types(self) -> None:
         """契约列出的类型必须全部导出。"""
@@ -133,6 +140,30 @@ class TokenTypesContractTest(unittest.TestCase):
         """不得导出契约之外的类型。"""
         extra = set(TOKEN_TYPES) - CONTRACT_TOKEN_TYPES
         self.assertFalse(extra, f"多出契约外的 Token 类型: {sorted(extra)}")
+
+    def test_lexeme_table(self) -> None:
+        """TOKEN_LEXEMES 覆盖全部类型，固定词素与契约一致。"""
+        self.assertEqual(set(TOKEN_LEXEMES), set(TOKEN_TYPES))
+        self.assertEqual(TOKEN_LEXEMES["SEMI"], ";")
+        self.assertEqual(TOKEN_LEXEMES["COMMA"], ",")
+        self.assertEqual(TOKEN_LEXEMES["OP_EQ"], "==")
+        self.assertIsNone(TOKEN_LEXEMES["IDENT"])
+        self.assertIsNone(TOKEN_LEXEMES["NUMBER"])
+        self.assertIsNone(TOKEN_LEXEMES["EOF"])
+
+    def test_keyword_table(self) -> None:
+        """KEYWORDS 是六个关键字词素到 KW_* 类型的映射。"""
+        self.assertEqual(
+            KEYWORDS,
+            {
+                "int": "KW_INT",
+                "if": "KW_IF",
+                "else": "KW_ELSE",
+                "while": "KW_WHILE",
+                "read": "KW_READ",
+                "write": "KW_WRITE",
+            },
+        )
 
 
 if __name__ == "__main__":
