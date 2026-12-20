@@ -1,12 +1,4 @@
-"""Mini-C 编译器各阶段共用的数据结构与工具。
-
-本包放置跨阶段复用的类型定义，目前包含：
-
-- :mod:`common.token` —— 词法分析阶段输出的 Token 数据结构
-- :mod:`common.ast`   —— 语法分析阶段产出的 AST 节点定义
-
-契约依据：docs/interface_contract.md 第 2 节「共享代码」。
-"""
+"""Mini-C 编译器各阶段共用的数据结构与工具（契约第 3 节）。"""
 
 from __future__ import annotations
 
@@ -24,11 +16,29 @@ from common.ast import (
     VarDecl,
     While,
     Write,
+    walk,
 )
-from common.token import Token
+from common.errors import (
+    CompilerError,
+    ErrorRecord,
+    IRError,
+    LexError,
+    ParseError,
+    RuntimeIRError,
+)
+from common.instruction import Instruction
+from common.token import (
+    KEYWORDS,
+    TOKEN_LEXEMES,
+    TOKEN_TYPES,
+    Token,
+)
 
 __all__ = [
     "Token",
+    "TOKEN_TYPES",
+    "TOKEN_LEXEMES",
+    "KEYWORDS",
     "ASTNode",
     "AST_NODE_KINDS",
     "Program",
@@ -42,4 +52,12 @@ __all__ = [
     "BinaryOp",
     "Identifier",
     "Number",
+    "walk",
+    "ErrorRecord",
+    "CompilerError",
+    "LexError",
+    "ParseError",
+    "IRError",
+    "RuntimeIRError",
+    "Instruction",
 ]

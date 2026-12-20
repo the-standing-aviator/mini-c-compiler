@@ -10,8 +10,8 @@
 2. 运算符优先级与左结合；
 3. ``else`` 就近匹配（悬空 else）；
 4. 语法错误的行/列定位与提示文本；
-5. ``a < b < c`` 这类连续比较被拒绝；
-6. 空程序、缺失 EOF 等边界。
+5. ``a < b < c`` 这类连续比较被拒绝，关系运算可用于普通表达式；
+6. 空程序、缺失 EOF / 提前 EOF / 多余 EOF、逗号等边界。
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ for path in (str(SRC), str(HERE)):
         sys.path.insert(0, path)
 
 from common.ast import BinaryOp, Number  # noqa: E402
+from common.serialize import read_ast, read_tokens  # noqa: E402
 from parser import ParseError, build_parser  # noqa: E402
 from mini_c_tokens import check_stream, eof, t  # noqa: E402
 
@@ -264,8 +265,8 @@ class ParserManualTokenTest(unittest.TestCase):
             self.parser.parse(tokens)
         self.assertEqual((caught.exception.line, caught.exception.column), (1, 11))
 
-    def test_relational_operator_outside_condition_is_rejected(self) -> None:
-        # x = a < b;  ← 关系运算只允许出现在 if / while 的条件里
+    def test_relational_operator_is_part_of_expression(self) -> None:
+        # v0.3 的任务书文法允许关系运算出现在普通表达式里。
         tokens = check_stream(
             [
                 t("IDENT", "x", 1, 1),
@@ -277,9 +278,10 @@ class ParserManualTokenTest(unittest.TestCase):
                 eof(1, 11),
             ]
         )
-        with self.assertRaises(ParseError) as caught:
-            self.parser.parse(tokens)
-        self.assertEqual((caught.exception.line, caught.exception.column), (1, 7))
+        ast = self.parser.parse(tokens)
+        value = ast.statements[0].value
+        self.assertIsInstance(value, BinaryOp)
+        self.assertEqual(value.op, "<")
 
     def test_missing_eof_is_reported(self) -> None:
         tokens = [
@@ -290,6 +292,66 @@ class ParserManualTokenTest(unittest.TestCase):
         with self.assertRaises(ParseError) as caught:
             self.parser.parse(tokens)
         self.assertIn("EOF", caught.exception.message)
+        self.assertIsNone(caught.exception.line)
+        self.assertIsNone(caught.exception.column)
+
+    def test_early_and_extra_eof_are_reported(self) -> None:
+        early = [
+            t("KW_INT", "int", 1, 1),
+            t("IDENT", "x", 1, 5),
+            eof(1, 6),
+            t("SEMI", ";", 1, 7),
+        ]
+        with self.assertRaises(ParseError) as caught:
+            self.parser.parse(early)
+        self.assertEqual((caught.exception.line, caught.exception.column), (1, 6))
+
+        extra = check_stream(
+            [
+                t("KW_INT", "int", 1, 1),
+                t("IDENT", "x", 1, 5),
+                t("SEMI", ";", 1, 6),
+                eof(1, 7),
+            ]
+        ) + [eof(1, 8)]
+        with self.assertRaises(ParseError) as caught:
+            self.parser.parse(extra)
+        self.assertEqual((caught.exception.line, caught.exception.column), (1, 8))
+
+    def test_comma_is_rejected_by_grammar(self) -> None:
+        tokens = check_stream(
+            [
+                t("KW_INT", "int", 1, 1),
+                t("IDENT", "x", 1, 5),
+                t("COMMA", ",", 1, 6),
+                t("IDENT", "y", 1, 7),
+                t("SEMI", ";", 1, 8),
+                eof(1, 9),
+            ]
+        )
+        with self.assertRaises(ParseError) as caught:
+            self.parser.parse(tokens)
+        self.assertEqual((caught.exception.line, caught.exception.column), (1, 6))
+        self.assertIn("COMMA", caught.exception.message)
+
+    def test_error_record_has_contract_keys(self) -> None:
+        tokens = check_stream(
+            [
+                t("KW_INT", "int", 1, 1),
+                t("IDENT", "x", 1, 5),
+                t("OP_ASSIGN", "=", 1, 7),
+                t("SEMI", ";", 1, 9),
+                eof(1, 10),
+            ]
+        )
+        with self.assertRaises(ParseError) as caught:
+            self.parser.parse(tokens)
+        error = caught.exception
+        self.assertEqual(
+            set(error.to_dict().keys()),
+            {"stage", "message", "line", "column", "lexeme", "token_type"},
+        )
+        self.assertEqual(error.to_dict()["stage"], "parser")
 
     def test_unbalance_brace_is_reported(self) -> None:
         tokens = check_stream(
@@ -305,6 +367,12 @@ class ParserManualTokenTest(unittest.TestCase):
         with self.assertRaises(ParseError) as caught:
             self.parser.parse(tokens)
         self.assertEqual((caught.exception.line, caught.exception.column), (1, 9))
+
+    def test_demo_fixture_matches_expected_ast(self) -> None:
+        fixtures = HERE.parents[1] / "tests" / "contract" / "fixtures" / "demo"
+        ast = self.parser.parse(read_tokens(fixtures / "tokens.json"))
+        expected = read_ast(fixtures / "ast.json")
+        self.assertEqual(ast.to_dict(), expected.to_dict())
 
 
 # 契约 4.4 节 AST 示例的逐字段抄录（浮点/整型均按契约原文）。

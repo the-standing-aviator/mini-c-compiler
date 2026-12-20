@@ -1,16 +1,4 @@
-"""AST 节点结构的契约测试。
-
-验证 ``src/common/ast.py`` 符合 ``docs/interface_contract.md`` 第 4.2、4.3 节：
-
-- 节点类型集合与契约表格逐项一致；
-- 每个节点都是 dataclass，带 ``line``、``column``；
-- ``to_dict()`` 输出 ``kind, line, column`` 加专有字段，键顺序与契约示例一致；
-- ``BinaryOp.op`` 只接受契约列出的运算符。
-
-运行方式（``mini-c-compiler/`` 目录下）::
-
-    python -m unittest discover -s tests/contract -v
-"""
+"""AST 节点结构与序列化的契约测试（契约 3.2、5 节）。"""
 
 from __future__ import annotations
 
@@ -27,6 +15,7 @@ if str(SRC) not in sys.path:
 from common import ast as ast_module  # noqa: E402
 from common.ast import (  # noqa: E402
     AST_NODE_KINDS,
+    ASTNode,
     Assign,
     BinaryOp,
     Block,
@@ -38,10 +27,9 @@ from common.ast import (  # noqa: E402
     VarDecl,
     While,
     Write,
+    walk,
 )
 
-
-# 契约 4.3 节「节点类型定义」表格，逐字抄录用于比对
 CONTRACT_NODE_FIELDS = {
     "Program": ["statements"],
     "Block": ["statements"],
@@ -58,8 +46,6 @@ CONTRACT_NODE_FIELDS = {
 
 
 class ASTNodeContractTest(unittest.TestCase):
-    """节点类型与字段名必须与契约 4.3 节完全一致。"""
-
     def test_kind_set_matches_contract(self) -> None:
         self.assertEqual(AST_NODE_KINDS, set(CONTRACT_NODE_FIELDS))
 
@@ -79,34 +65,26 @@ class ASTNodeContractTest(unittest.TestCase):
             names = [f.name for f in fields(node_class)][:2]
             self.assertEqual(names, ["line", "column"], f"{kind} 缺少位置字段")
 
+    def test_semantic_fields_are_required_keywords(self) -> None:
+        with self.assertRaises(TypeError):
+            Number(line=1, column=1)  # type: ignore[call-arg]
+        with self.assertRaises(TypeError):
+            Number(line=1, column=1, value=1, kind="Number")
+
 
 class ASTSerializationTest(unittest.TestCase):
-    """to_dict 的输出形状必须与契约示例一致。"""
-
-    def test_key_order_matches_contract_example(self) -> None:
-        node = BinaryOp(
-            op="+",
-            left=Identifier(name="x", line=3, column=9),
-            right=Number(value=1, line=3, column=13),
-            line=3,
-            column=9,
-        )
-        self.assertEqual(
-            list(node.to_dict()), ["kind", "line", "column", "op", "left", "right"]
-        )
-
-    def test_nested_serialization(self) -> None:
+    def test_to_dict_and_nested_serialization(self) -> None:
         program = Program(
-            statements=[
-                VarDecl(
-                    name="x",
-                    init=Number(value=1, line=1, column=9),
-                    line=1,
-                    column=1,
-                )
-            ],
             line=1,
             column=1,
+            statements=[
+                VarDecl(
+                    line=1,
+                    column=1,
+                    name="x",
+                    init=Number(line=1, column=9, value=1),
+                )
+            ],
         )
         self.assertEqual(
             program.to_dict(),
@@ -126,32 +104,46 @@ class ASTSerializationTest(unittest.TestCase):
             },
         )
 
-    def test_every_kind_serializes(self) -> None:
-        sample = Program(
-            statements=[
-                Block(statements=[], line=1, column=1),
-                VarDecl(name="x", line=1, column=1),
-                Assign(name="x", value=Number(value=1, line=1, column=1), line=1, column=1),
-                If(
-                    condition=Number(value=1, line=1, column=1),
-                    then_branch=Block(statements=[], line=1, column=1),
-                    line=1,
-                    column=1,
-                ),
-                While(
-                    condition=Number(value=1, line=1, column=1),
-                    body=Block(statements=[], line=1, column=1),
-                    line=1,
-                    column=1,
-                ),
-                Read(name="x", line=1, column=1),
-                Write(value=Number(value=1, line=1, column=1), line=1, column=1),
-            ],
+    def test_optional_fields_serialize_as_null(self) -> None:
+        payload = VarDecl(line=1, column=1, name="x", init=None).to_dict()
+        self.assertIn("init", payload)
+        self.assertIsNone(payload["init"])
+        if_node = If(
             line=1,
             column=1,
+            condition=Number(line=1, column=1, value=1),
+            then_branch=Read(line=1, column=1, name="x"),
+            else_branch=None,
         )
-        payload = sample.to_dict()
-        kinds = {item["kind"] for item in payload["statements"]}
+        self.assertIsNone(if_node.to_dict()["else_branch"])
+
+    def test_every_kind_serializes(self) -> None:
+        number = Number(line=1, column=1, value=1)
+        program = Program(
+            line=1,
+            column=1,
+            statements=[
+                Block(line=1, column=1, statements=[]),
+                VarDecl(line=1, column=1, name="x", init=None),
+                Assign(line=1, column=1, name="x", value=number),
+                If(
+                    line=1,
+                    column=1,
+                    condition=number,
+                    then_branch=Block(line=1, column=1, statements=[]),
+                    else_branch=None,
+                ),
+                While(
+                    line=1,
+                    column=1,
+                    condition=number,
+                    body=Block(line=1, column=1, statements=[]),
+                ),
+                Read(line=1, column=1, name="x"),
+                Write(line=1, column=1, value=number),
+            ],
+        )
+        kinds = {item["kind"] for item in program.to_dict()["statements"]}
         self.assertEqual(
             kinds,
             {"Block", "VarDecl", "Assign", "If", "While", "Read", "Write"},
@@ -159,7 +151,9 @@ class ASTSerializationTest(unittest.TestCase):
 
     def test_json_output_is_utf8_friendly(self) -> None:
         program = Program(
-            statements=[Read(name="变量", line=1, column=1)], line=1, column=1
+            line=1,
+            column=1,
+            statements=[Read(line=1, column=1, name="变量")],
         )
         text = program.to_json()
         self.assertIn("变量", text)
@@ -168,25 +162,130 @@ class ASTSerializationTest(unittest.TestCase):
 
     def test_child_edges_cover_all_children(self) -> None:
         program = Program(
-            statements=[Read(name="a", line=1, column=1), Read(name="b", line=2, column=1)],
             line=1,
             column=1,
+            statements=[
+                Read(line=1, column=1, name="a"),
+                Read(line=2, column=1, name="b"),
+            ],
         )
         labels = [label for label, _ in program.child_edges()]
         self.assertEqual(labels, ["statements[0]", "statements[1]"])
-        self.assertEqual(len(list(program.iter_nodes())), 3)
+
+
+class ASTWalkTest(unittest.TestCase):
+    def test_walk_is_preorder(self) -> None:
+        program = Program(
+            line=1,
+            column=1,
+            statements=[
+                VarDecl(
+                    line=1,
+                    column=1,
+                    name="x",
+                    init=Number(line=1, column=9, value=1),
+                )
+            ],
+        )
+        self.assertEqual(
+            [node.kind for node in walk(program)], ["Program", "VarDecl", "Number"]
+        )
+
+    def test_walk_skips_none_and_keeps_list_order(self) -> None:
+        program = Program(
+            line=1,
+            column=1,
+            statements=[
+                If(
+                    line=1,
+                    column=1,
+                    condition=Identifier(line=1, column=5, name="a"),
+                    then_branch=Read(line=1, column=8, name="x"),
+                    else_branch=None,
+                ),
+                Read(line=2, column=1, name="y"),
+            ],
+        )
+        self.assertEqual(
+            [node.kind for node in walk(program)],
+            ["Program", "If", "Identifier", "Read", "Read"],
+        )
+
+
+class ASTFromDictTest(unittest.TestCase):
+    def test_round_trip(self) -> None:
+        program = Program(
+            line=1,
+            column=1,
+            statements=[
+                VarDecl(
+                    line=1,
+                    column=1,
+                    name="x",
+                    init=Number(line=1, column=9, value=1),
+                )
+            ],
+        )
+        restored = ASTNode.from_dict(program.to_dict())
+        self.assertIsInstance(restored, Program)
+        self.assertEqual(restored.to_dict(), program.to_dict())
+        self.assertEqual(restored.to_dict()["statements"][0]["init"]["value"], 1)
+
+    def test_unknown_kind_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            ASTNode.from_dict({"kind": "Unknown", "line": 1, "column": 1})
+
+    def test_missing_field_rejected(self) -> None:
+        payload = Number(line=1, column=1, value=1).to_dict()
+        del payload["value"]
+        with self.assertRaises(ValueError):
+            ASTNode.from_dict(payload)
+
+    def test_wrong_type_rejected(self) -> None:
+        payload = Number(line=1, column=1, value=1).to_dict()
+        payload["value"] = "1"
+        with self.assertRaises(ValueError):
+            ASTNode.from_dict(payload)
+
+    def test_extra_field_rejected(self) -> None:
+        payload = Number(line=1, column=1, value=1).to_dict()
+        payload["extra"] = 1
+        with self.assertRaises(ValueError):
+            ASTNode.from_dict(payload)
+
+    def test_invalid_operator_rejected_through_from_dict(self) -> None:
+        payload = BinaryOp(
+            line=1,
+            column=1,
+            op="+",
+            left=Number(line=1, column=1, value=1),
+            right=Number(line=1, column=1, value=2),
+        ).to_dict()
+        payload["op"] = "%"
+        with self.assertRaises(ValueError):
+            ASTNode.from_dict(payload)
 
 
 class BinaryOpValidationTest(unittest.TestCase):
-    """op 取值受契约 4.3 节限制。"""
-
     def test_allowed_operators(self) -> None:
         for op in ("+", "-", "*", "/", "<", ">", "==", "!=", "<=", ">="):
-            BinaryOp(op=op, line=1, column=1)
+            BinaryOp(
+                line=1,
+                column=1,
+                op=op,
+                left=Number(line=1, column=1, value=1),
+                right=Number(line=1, column=1, value=1),
+            )
 
     def test_invalid_operator_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
-            BinaryOp(op="%", line=1, column=1)
+            BinaryOp(
+                line=1,
+                column=1,
+                op="%",
+                left=Number(line=1, column=1, value=1),
+                right=Number(line=1, column=1, value=1),
+            )
 
 
 if __name__ == "__main__":

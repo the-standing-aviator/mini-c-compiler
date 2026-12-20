@@ -1,11 +1,6 @@
-"""
-文件名：action.py
-功能：把语法树片段拼成AST。
+"""Mini-C 的语义动作：归约时把产生式右部的语义值合成 AST 节点。
 
-设计要点：
-1. 语义动作按 (左部, 右部) 精确匹配文法文件，构造与文法写法对应，
-2. 表达式用右递归 + 折叠处理左结合
-3. 节点位置取该语法成分的首个Token，故二元运算节点的位置就是左操作数的位置，
+动作按任务书产生式编号（1..37，见 docs/design.md「归约动作」）注册。
 """
 
 from __future__ import annotations
@@ -27,266 +22,256 @@ from common.ast import (
     Write,
 )
 from common.token import Token
-from parser.engine import Action, ActionContext, ParseNode
-from parser.errors import ParseError, ParserConfigError
-from parser.grammar import Production, parse_alternative
 
-__all__ = [
-    "action",
-    "default_action",
-    "resolve_action",
-    "registered_productions",
-]
+from .engine import Action, ActionContext
+from .errors import ParseError
+from .grammar import Production
 
-_REGISTRY: dict[tuple[str, tuple[str, ...]], Action] = {}
+__all__ = ["resolve_action", "registered_productions"]
 
 
-def action(spec: str) -> Callable[[Action], Action]:
+_ACTIONS: dict[int, Action] = {}
 
-    lhs, separator, rhs_text = spec.partition("->")
-    if not separator:
-        raise ParserConfigError(f"语义动作描述缺少 '->'：{spec!r}")
-    key = (lhs.strip(), parse_alternative(rhs_text))
 
+def action(production_id: int) -> Callable[[Action], Action]:
     def decorator(function: Action) -> Action:
-        if key in _REGISTRY:
-            raise ParserConfigError(f"重复注册语义动作：{lhs.strip()} -> {key[1]}")
-        _REGISTRY[key] = function
+        _ACTIONS[production_id] = function
         return function
 
     return decorator
 
 
-def registered_productions() -> list[str]:
-    return [f"{lhs} -> {' '.join(rhs) or 'eps'}" for lhs, rhs in _REGISTRY]
+def registered_productions() -> list[int]:
+    return sorted(_ACTIONS)
+
+
+def _passthrough(children: list[Any], ctx: ActionContext) -> Any:
+    return children[0]
+
+
+def _token_position(token: Token) -> tuple[int, int]:
+    return token.line, token.column
+
+
+def _binary_op(children: list[Any], ctx: ActionContext) -> BinaryOp:
+    left: ASTNode = children[0]
+    operator: Token = children[1]
+    right: ASTNode = children[2]
+    return BinaryOp(
+        line=left.line,
+        column=left.column,
+        op=operator.value or "",
+        left=left,
+        right=right,
+    )
 
 
 # ---------------------------------------------------------------------------
-# 程序与语句
+# S、Program、StatementList
 # ---------------------------------------------------------------------------
 
 
-@action("program -> stmt_list")
-def _program(node: ParseNode, children: list[Any], ctx: ActionContext) -> Program:
-    line, column = ctx.position(node)
-    return Program(statements=list(children[0]), line=line, column=column)
+@action(1)
+def _start(children: list[Any], ctx: ActionContext) -> Any:
+    return _passthrough(children, ctx)
 
 
-@action("stmt_list -> stmt stmt_list")
-def _stmt_list_step(node: ParseNode, children: list[Any], ctx: ActionContext) -> list:
+@action(2)
+def _program(children: list[Any], ctx: ActionContext) -> Program:
+    statements: list[ASTNode] = list(children[0])
+    if statements:
+        line, column = statements[0].line, statements[0].column
+    else:
+        line, column = _token_position(ctx.eof_token)
+    return Program(line=line, column=column, statements=statements)
+
+
+@action(3)
+def _statement_list_step(children: list[Any], ctx: ActionContext) -> list[ASTNode]:
     return [children[0], *children[1]]
 
 
-@action("stmt_list -> eps")
-def _stmt_list_empty(node: ParseNode, children: list[Any], ctx: ActionContext) -> list:
+@action(4)
+def _statement_list_empty(children: list[Any], ctx: ActionContext) -> list[ASTNode]:
     return []
 
 
-@action('block -> "{" stmt_list "}"')
-def _block(node: ParseNode, children: list[Any], ctx: ActionContext) -> Block:
-    line, column = ctx.position(node)
-    return Block(statements=list(children[1]), line=line, column=column)
+# ---------------------------------------------------------------------------
+# Statement 及其子类
+# ---------------------------------------------------------------------------
 
 
-@action('var_decl -> "int" IDENT var_decl_tail')
-def _var_decl(node: ParseNode, children: list[Any], ctx: ActionContext) -> VarDecl:
-    line, column = ctx.position(node)
+@action(12)
+def _var_decl_plain(children: list[Any], ctx: ActionContext) -> VarDecl:
+    int_token: Token = children[0]
     name_token: Token = children[1]
+    line, column = _token_position(int_token)
     return VarDecl(
-        name=name_token.value or "",
-        init=children[2],
         line=line,
         column=column,
+        name=name_token.value or "",
+        init=None,
     )
 
 
-@action('var_decl_tail -> "=" expr ";"')
-def _var_decl_init(node: ParseNode, children: list[Any], ctx: ActionContext) -> ASTNode:
-    return children[1]
+@action(13)
+def _var_decl_init(children: list[Any], ctx: ActionContext) -> VarDecl:
+    int_token: Token = children[0]
+    name_token: Token = children[1]
+    line, column = _token_position(int_token)
+    return VarDecl(
+        line=line,
+        column=column,
+        name=name_token.value or "",
+        init=children[3],
+    )
 
 
-@action('var_decl_tail -> ";"')
-def _var_decl_plain(node: ParseNode, children: list[Any], ctx: ActionContext) -> None:
-    return None
-
-
-@action('assign -> IDENT "=" expr ";"')
-def _assign(node: ParseNode, children: list[Any], ctx: ActionContext) -> Assign:
-    line, column = ctx.position(node)
+@action(14)
+def _assign(children: list[Any], ctx: ActionContext) -> Assign:
     name_token: Token = children[0]
+    line, column = _token_position(name_token)
     return Assign(
+        line=line,
+        column=column,
         name=name_token.value or "",
         value=children[2],
-        line=line,
-        column=column,
     )
 
 
-@action('if_stmt -> "if" "(" cond ")" stmt if_tail')
-def _if(node: ParseNode, children: list[Any], ctx: ActionContext) -> If:
-    line, column = ctx.position(node)
+@action(15)
+def _compound(children: list[Any], ctx: ActionContext) -> Block:
+    brace_token: Token = children[0]
+    line, column = _token_position(brace_token)
+    return Block(line=line, column=column, statements=list(children[1]))
+
+
+@action(16)
+def _if_without_else(children: list[Any], ctx: ActionContext) -> If:
+    keyword_token: Token = children[0]
+    line, column = _token_position(keyword_token)
     return If(
+        line=line,
+        column=column,
         condition=children[2],
         then_branch=children[4],
-        else_branch=children[5],
-        line=line,
-        column=column,
+        else_branch=None,
     )
 
 
-@action('if_tail -> "else" stmt')
-def _if_else(node: ParseNode, children: list[Any], ctx: ActionContext) -> ASTNode:
-    return children[1]
+@action(17)
+def _if_with_else(children: list[Any], ctx: ActionContext) -> If:
+    keyword_token: Token = children[0]
+    line, column = _token_position(keyword_token)
+    return If(
+        line=line,
+        column=column,
+        condition=children[2],
+        then_branch=children[4],
+        else_branch=children[6],
+    )
 
 
-@action("if_tail -> eps")
-def _if_no_else(node: ParseNode, children: list[Any], ctx: ActionContext) -> None:
-    return None
-
-
-@action('while_stmt -> "while" "(" cond ")" stmt')
-def _while(node: ParseNode, children: list[Any], ctx: ActionContext) -> While:
-    line, column = ctx.position(node)
+@action(18)
+def _while(children: list[Any], ctx: ActionContext) -> While:
+    keyword_token: Token = children[0]
+    line, column = _token_position(keyword_token)
     return While(
+        line=line,
+        column=column,
         condition=children[2],
         body=children[4],
+    )
+
+
+@action(19)
+def _read(children: list[Any], ctx: ActionContext) -> Read:
+    keyword_token: Token = children[0]
+    name_token: Token = children[2]
+    line, column = _token_position(keyword_token)
+    return Read(
         line=line,
         column=column,
+        name=name_token.value or "",
     )
 
 
-@action('read_stmt -> "read" "(" IDENT ")" ";"')
-def _read(node: ParseNode, children: list[Any], ctx: ActionContext) -> Read:
-    line, column = ctx.position(node)
-    name_token: Token = children[2]
-    return Read(name=name_token.value or "", line=line, column=column)
-
-
-@action('write_stmt -> "write" "(" expr ")" ";"')
-def _write(node: ParseNode, children: list[Any], ctx: ActionContext) -> Write:
-    line, column = ctx.position(node)
-    return Write(value=children[2], line=line, column=column)
-
-#条件表达式
-@action("cond -> expr cond_tail")
-def _cond(node: ParseNode, children: list[Any], ctx: ActionContext) -> ASTNode:
-    left, tail = children
-    if tail is None:
-        return left
-    op_token, right = tail
-    return BinaryOp(
-        op=op_token.value or "",
-        left=left,
-        right=right,
-        line=left.line,
-        column=left.column,
+@action(20)
+def _write(children: list[Any], ctx: ActionContext) -> Write:
+    keyword_token: Token = children[0]
+    line, column = _token_position(keyword_token)
+    return Write(
+        line=line,
+        column=column,
+        value=children[2],
     )
 
 
-@action("cond_tail -> rel_op expr")
-def _cond_tail(node: ParseNode, children: list[Any], ctx: ActionContext) -> tuple:
-    return (children[0], children[1])
+# ---------------------------------------------------------------------------
+# 表达式
+# ---------------------------------------------------------------------------
 
 
-@action("cond_tail -> eps")
-def _cond_tail_empty(node: ParseNode, children: list[Any], ctx: ActionContext) -> None:
-    return None
+@action(22)
+@action(23)
+@action(24)
+@action(25)
+@action(26)
+@action(27)
+@action(29)
+@action(30)
+@action(32)
+@action(33)
+def _binary(children: list[Any], ctx: ActionContext) -> BinaryOp:
+    return _binary_op(children, ctx)
 
 
-@action("expr -> term expr_tail")
-def _expr(node: ParseNode, children: list[Any], ctx: ActionContext) -> ASTNode:
-    return _fold(children[0], children[1])
+@action(35)
+def _identifier(children: list[Any], ctx: ActionContext) -> Identifier:
+    token: Token = children[0]
+    line, column = _token_position(token)
+    return Identifier(line=line, column=column, name=token.value or "")
 
 
-@action("expr_tail -> add_op term expr_tail")
-def _expr_tail(node: ParseNode, children: list[Any], ctx: ActionContext) -> list:
-    return [(children[0], children[1]), *children[2]]
-
-
-@action("expr_tail -> eps")
-def _expr_tail_empty(node: ParseNode, children: list[Any], ctx: ActionContext) -> list:
-    return []
-
-
-@action("term -> factor term_tail")
-def _term(node: ParseNode, children: list[Any], ctx: ActionContext) -> ASTNode:
-    return _fold(children[0], children[1])
-
-
-@action("term_tail -> mul_op factor term_tail")
-def _term_tail(node: ParseNode, children: list[Any], ctx: ActionContext) -> list:
-    return [(children[0], children[1]), *children[2]]
-
-
-@action("term_tail -> eps")
-def _term_tail_empty(node: ParseNode, children: list[Any], ctx: ActionContext) -> list:
-    return []
-
-
-@action("factor -> NUMBER")
-def _factor_number(node: ParseNode, children: list[Any], ctx: ActionContext) -> Number:
+@action(36)
+def _number(children: list[Any], ctx: ActionContext) -> Number:
     token: Token = children[0]
     try:
-        value = int(token.value or "")
-    except ValueError as exc:
+        value = int(token.value or "", 10)
+    except (TypeError, ValueError) as exc:
         raise ParseError(
             f"整数字面量 {token.value!r} 无法转换为十进制整数",
-            token.line,
-            token.column,
-            token.type,
-            token.value,
+            line=token.line,
+            column=token.column,
+            lexeme=token.value,
+            token_type=token.type,
         ) from exc
-    return Number(value=value, line=token.line, column=token.column)
+    line, column = _token_position(token)
+    return Number(line=line, column=column, value=value)
 
 
-@action("factor -> IDENT")
-def _factor_ident(
-    node: ParseNode, children: list[Any], ctx: ActionContext
-) -> Identifier:
-    token: Token = children[0]
-    return Identifier(
-        name=token.value or "",
-        line=token.line,
-        column=token.column,
-    )
-
-
-@action('factor -> "(" expr ")"')
-def _factor_paren(node: ParseNode, children: list[Any], ctx: ActionContext) -> ASTNode:
-    # 括号不建节点，优先级由 AST 结构体现
+@action(37)
+def _parenthesized(children: list[Any], ctx: ActionContext) -> ASTNode:
     return children[1]
 
-# 把 [(op, operand), ...] 从左向右折叠成左结合二叉树。
-def _fold(left: ASTNode, rest: list[tuple[Token, ASTNode]]) -> ASTNode:
 
-    result = left
-    for op_token, operand in rest:
-        result = BinaryOp(
-            op=op_token.value or "",
-            left=result,
-            right=operand,
-            line=result.line,
-            column=result.column,
-        )
-    return result
+# ---------------------------------------------------------------------------
+# 折叠类产生式（1、5-11、21、28、31、34）
+# ---------------------------------------------------------------------------
 
 
+def _register_fold(production_id: int, function: Action) -> None:
+    _ACTIONS[production_id] = function
 
 
+for _fold_id in (1, 5, 6, 7, 8, 9, 10, 11, 21, 28, 31, 34):
+    _register_fold(_fold_id, _passthrough)
 
-def default_action(
-    node: ParseNode, children: list[Any], ctx: ActionContext
-) -> Any:
-    if not children:
-        return None
-    if len(children) == 1:
-        return children[0]
-    raise ParserConfigError(
-        f"产生式 {node.production} 缺少语义动作，请在 src/parser/actions.py "
-        "用 @action(...) 注册；若刚改过 rules/grammar.txt，请同步更新动作表"
-    )
 
-# 按产生式查语义动作，查不到时退回func:default_action。
 def resolve_action(production: Production) -> Action:
-
-    return _REGISTRY.get((production.lhs, production.rhs), default_action)
+    try:
+        return _ACTIONS[production.index]
+    except KeyError as exc:
+        raise ParseError(
+            f"产生式 {production.index} 缺少语义动作：{production}"
+        ) from exc

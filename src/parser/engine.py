@@ -1,242 +1,180 @@
-"""
-文件名：engine.py
-功能：进行LL（1）语法分析，基于LL(1)分析表，将Token流转化为语法树
+"""SLR(1) 移进-归约语法分析引擎。
 
-分析栈上的元素有两类：
-1：("sym",符号, 父节点)  待匹配的终结符或待展开的非终结符；
-2：("reduce",节点, None) 代表非终结符的右部全部处理完，触发归约/语义动作，以便语法树的生成
-
+语法规则文件与 SLR(1) 表由生成器构造；本模块只负责读取内存中的 Token 流，
+按 ACTION/GOTO 表执行移进、归约并调用语义动作构造 AST。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
-# 词法分析模块
+
 from common.token import EOF as EOF_TYPE
 from common.token import Token
-# 异常处理模块
-from parser.errors import ParseError, ParserConfigError
-# FIRST、FOLLOW构造模块
-from parser.first_follow import (
-    FIRSTMap,
-    FOLLOWMap,
-    first_of_sequence,
-    nullable_sequence,
+
+from .errors import ParseError
+from .grammar import Grammar, Production
+from .table import (
+    AcceptAction,
+    ReduceAction,
+    SLRTable,
+    ShiftAction,
 )
-# 文法解析模块
-from parser.grammar import Grammar, Production
-# 分析表构造模块
-from parser.table import Table
 
-__all__ = [
-    "ParseNode", 		# 语法树节点
-    "ActionContext", 	# 语义动作可用的上下文
-    "Action", 			# 语义动作函数
-    "ActionResolver",   # 
-    "ParseEngine"		# 语法分析主函数接口
-]
+__all__ = ["ActionContext", "Action", "ActionResolver", "ParserEngine"]
 
-# 语义动作函数
-Action = Callable[["ParseNode", list[Any], "ActionContext"], Any]
-# 
-ActionResolver = Callable[[Production], Action | None]
 
-# 语法树节点：一个非终结符这次展开的结果。
-@dataclass
-class ParseNode:
-
-    symbol: str
-    start_index: int
-    production: Production | None = None
-    children: list[Any] = field(default_factory=list)  # ParseNode | Token
-    value: Any = None
-
-    @property
-    def tokens(self) -> list[Token]:
-        collected: list[Token] = []
-        for child in self.children:
-            if isinstance(child, Token):
-                collected.append(child)
-            elif isinstance(child, ParseNode):
-                collected.extend(child.tokens)
-        return collected
-
-    def render(self, depth: int = 0) -> str:
-        lines = [f"{'  ' * depth}{self.symbol}"]
-        for child in self.children:
-            if isinstance(child, ParseNode):
-                lines.append(child.render(depth + 1))
-            else:
-                lexeme = "" if child.value is None else f" {child.value!r}"
-                lines.append(f"{'  ' * (depth + 1)}{child.type}{lexeme}")
-        return "\n".join(lines)
-
-# 语义动作可用的上下文：完整 Token 流（用于取位置）
 @dataclass
 class ActionContext:
-
+    """语义动作上下文：完整 Token 流（EOF 为最后一个 Token）。"""
 
     tokens: list[Token]
 
-    def position(self, node: ParseNode) -> tuple[int, int]:
-        if not self.tokens:
-            return 1, 1
-        index = min(node.start_index, len(self.tokens) - 1)
-        token = self.tokens[index]
-        return token.line, token.column
+    @property
+    def eof_token(self) -> Token:
+        return self.tokens[-1]
 
-# LL(1) 表驱动分析器
-class ParseEngine:
-    MAX_STEPS_PER_TOKEN = 200
+
+Action = Callable[[list[Any], ActionContext], Any]
+ActionResolver = Callable[[Production], Action]
+
+
+class ParserEngine:
+    """SLR(1) 表驱动语法分析器。"""
 
     def __init__(
         self,
         grammar: Grammar,
-        table: Table,
-        first: FIRSTMap,
-        nullable: set[str],
-        follow: FOLLOWMap,
+        table: SLRTable,
+        resolver: ActionResolver,
     ) -> None:
         self.grammar = grammar
         self.table = table
-        self.first = first
-        self.nullable = nullable
-        self.follow = follow
+        self.resolver = resolver
 
-    # 核心函数：LL(1)语法分析器
-    def parse(self, tokens: list[Token], resolver: ActionResolver | None = None) -> ParseNode:
+    def parse(self, tokens: list[Token]) -> Any:
         stream = list(tokens)
         self._check_stream(stream)
         context = ActionContext(stream)
 
+        state_stack: list[int] = [0]
+        value_stack: list[Any] = []
         index = 0
-        root: ParseNode | None = None
-        stack: list[tuple[str, Any, Any]] = [("sym", self.grammar.start, None)]	# 分析栈
-        steps = 0
-        limit = self.MAX_STEPS_PER_TOKEN * (len(stream) + 10)
 
-        while stack:
-            steps += 1
-            if steps > limit:
-                raise ParserConfigError(
-                    "语法分析步数超出上限，文法中可能存在循环产生式（如 A ::= A）"
-                )
+        while True:
+            state = state_stack[-1]
+            token = stream[index]
+            symbol = self.grammar.match_terminal(token)
+            action = (
+                self.table.action.get(state, {}).get(symbol)
+                if symbol is not None
+                else None
+            )
+            if action is None:
+                expected = self._expected_terminals(state)
+                raise self._syntax_error(state, token, expected)
 
-            kind, payload, parent = stack.pop()
-            # 规约元素，模拟利用递归函数构建语法树的步骤
-            if kind == "reduce":
-                node: ParseNode = payload
-                values = [
-                    child.value if isinstance(child, ParseNode) else child
-                    for child in node.children
-                ]
-                action = resolver(node.production) if resolver is not None else None
-                node.value = action(node, values, context) if action is not None else None
-                continue
-
-            symbol: str = payload
-            token = stream[index] if index < len(stream) else stream[-1]
-
-            if self.grammar.is_terminal(symbol):
-                matched = self.grammar.match_terminal(token)
-                if matched != symbol:
-                    raise self._error(
-                        f"期望 {self.grammar.display(symbol)}，"
-                        f"实际 {self._describe(token)}",
-                        token,
-                    )
-                if parent is None:
-                    raise ParserConfigError(
-                        f"开始符号 {self.grammar.start} 被推导成了终结符"
-                    )
-                parent.children.append(token)
+            if isinstance(action, ShiftAction):
+                state_stack.append(action.to)
+                value_stack.append(token)
                 index += 1
                 continue
 
-            terminal = self.grammar.match_terminal(token)
-            if terminal is None:
-                expected = self._expected(symbol)
-                raise self._error(
-                    f"期望 {self._expect(expected)}，实际 {self._describe(token)}",
-                    token,
-                )
-
-            production = self.table.get((symbol, terminal))
-            if production is None:
-                expected = self._expected(symbol)
-                if expected:
-                    detail = f"期望 {self._expect(expected)}"
+            if isinstance(action, ReduceAction):
+                production = self.table.production_by_id.get(action.prod)
+                if production is None:
+                    raise ParseError(f"内部错误：找不到产生式 {action.prod}")
+                count = len(production.rhs)
+                if count:
+                    children = value_stack[-count:]
+                    del value_stack[-count:]
+                    del state_stack[-count:]
                 else:
-                    detail = f"在 {symbol} 处无法继续"
-                raise self._error(
-                    f"{detail}，实际 {self._describe(token)}", token
+                    children = []
+                value = self.resolver(production)(children, context)
+                goto_state = self.table.goto.get(state_stack[-1], {}).get(
+                    production.lhs
                 )
+                if goto_state is None:
+                    raise ParseError(
+                        f"内部错误：缺少 GOTO({state_stack[-1]}, {production.lhs})"
+                    )
+                state_stack.append(goto_state)
+                value_stack.append(value)
+                continue
 
-            node = ParseNode(symbol=symbol, start_index=index, production=production)
-            if parent is None:
-                if root is not None:
-                    raise ParserConfigError("文法的开始符号被重复展开")
-                root = node
-            else:
-                parent.children.append(node)
+            if isinstance(action, AcceptAction):
+                if not value_stack:
+                    raise ParseError("语法分析接受时语义值栈为空")
+                return value_stack[-1]
 
-            stack.append(("reduce", node, None))
-            for child_symbol in reversed(production.rhs):
-                stack.append(("sym", child_symbol, node))
-
-        if root is None:
-            raise ParserConfigError("语法分析没有产生任何节点")
-
-        if index < len(stream) - 1:
-            token = stream[index]
-            raise self._error(
-                f"多余的输入 {self._describe(token)}，期望输入结束", token
-            )
-
-        return root
-
+            raise ParseError(f"内部错误：未知的分析动作 {action!r}")
 
     def _check_stream(self, stream: list[Token]) -> None:
-        if not stream:
+        eof_positions = [
+            index
+            for index, token in enumerate(stream)
+            if getattr(token, "type", None) == EOF_TYPE
+        ]
+        if not eof_positions:
             raise ParseError(
-                "Token 流为空，缺少 EOF",
-                1,
-                1,
-                EOF_TYPE,
-                None,
-            )
-        last = stream[-1]
-        if last.type != EOF_TYPE:
-            raise ParseError(
-                f"Token 流必须以 EOF 结尾，实际以 {last.type} 结尾"
-                "（检查词法分析阶段的输出）",
-                last.line,
-                last.column,
-                last.type,
-                last.value,
+                "Token 流缺少 EOF",
+                line=None,
+                column=None,
+                lexeme=None,
+                token_type=EOF_TYPE,
             )
 
-    def _expected(self, nonterminal: str) -> set[str]:
-        expected: set[str] = set()
-        for production in self.grammar.productions_for(nonterminal):
-            expected |= first_of_sequence(production.rhs, self.first, self.nullable)
-            if nullable_sequence(production.rhs, self.nullable):
-                expected |= self.follow.get(nonterminal, set())
-        return expected
+        first_eof = eof_positions[0]
+        token = stream[first_eof]
+        if any(item.type != EOF_TYPE for item in stream[first_eof + 1 :]):
+            raise ParseError(
+                "EOF 提前出现：其后仍有 Token",
+                line=token.line,
+                column=token.column,
+                lexeme=None,
+                token_type=EOF_TYPE,
+            )
+        if len(eof_positions) > 1:
+            extra = stream[eof_positions[1]]
+            raise ParseError(
+                "Token 流中存在多余的 EOF",
+                line=extra.line,
+                column=extra.column,
+                lexeme=None,
+                token_type=EOF_TYPE,
+            )
 
-    def _expect(self, expected: set[str]) -> str:
-        return " / ".join(sorted(self.grammar.display(symbol) for symbol in expected))
+    def _expected_terminals(self, state: int) -> list[str]:
+        expected = set(self.table.action.get(state, {}))
+        order = self.grammar.terminal_order()
+        ordered = [symbol for symbol in order if symbol in expected]
+        ordered.extend(sorted(expected - set(ordered)))
+        return ordered
 
     @staticmethod
-    def _describe(token: Token) -> str:
-        if token.type == EOF_TYPE and token.value is None:
+    def _describe_token(token: Token) -> str:
+        if token.type == EOF_TYPE:
             return "EOF（输入结束）"
         if token.value is None:
             return token.type
         return f'{token.type}("{token.value}")'
 
-    def _error(self, message: str, token: Token) -> ParseError:
+    def _syntax_error(
+        self,
+        state: int,
+        token: Token,
+        expected: list[str],
+    ) -> ParseError:
+        actual = self._describe_token(token)
+        if expected:
+            message = f"期望 {' / '.join(expected)}，实际 {actual}"
+        else:
+            message = f"在分析状态 {state} 无法继续，实际 {actual}"
         return ParseError(
-            message, token.line, token.column, token.type, token.value
+            message,
+            line=token.line,
+            column=token.column,
+            lexeme=token.value,
+            token_type=token.type,
         )
