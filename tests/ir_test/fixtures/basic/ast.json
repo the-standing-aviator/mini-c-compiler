@@ -1,0 +1,182 @@
+{
+  "kind": "Program",
+  "line": 1,
+  "column": 1,
+  "statements": [
+    {
+      "kind": "VarDecl",
+      "line": 1,
+      "column": 1,
+      "name": "x",
+      "init": null
+    },
+    {
+      "kind": "VarDecl",
+      "line": 2,
+      "column": 1,
+      "name": "sum",
+      "init": {
+        "kind": "Number",
+        "line": 2,
+        "column": 11,
+        "value": 0
+      }
+    },
+    {
+      "kind": "Read",
+      "line": 4,
+      "column": 1,
+      "name": "x"
+    },
+    {
+      "kind": "While",
+      "line": 6,
+      "column": 1,
+      "condition": {
+        "kind": "BinaryOp",
+        "line": 6,
+        "column": 8,
+        "op": ">",
+        "left": {
+          "kind": "Identifier",
+          "line": 6,
+          "column": 8,
+          "name": "x"
+        },
+        "right": {
+          "kind": "Number",
+          "line": 6,
+          "column": 12,
+          "value": 0
+        }
+      },
+      "body": {
+        "kind": "Block",
+        "line": 6,
+        "column": 15,
+        "statements": [
+          {
+            "kind": "If",
+            "line": 7,
+            "column": 5,
+            "condition": {
+              "kind": "BinaryOp",
+              "line": 7,
+              "column": 9,
+              "op": ">",
+              "left": {
+                "kind": "Identifier",
+                "line": 7,
+                "column": 9,
+                "name": "x"
+              },
+              "right": {
+                "kind": "Number",
+                "line": 7,
+                "column": 13,
+                "value": 2
+              }
+            },
+            "then_branch": {
+              "kind": "Block",
+              "line": 7,
+              "column": 16,
+              "statements": [
+                {
+                  "kind": "Assign",
+                  "line": 8,
+                  "column": 9,
+                  "name": "sum",
+                  "value": {
+                    "kind": "BinaryOp",
+                    "line": 8,
+                    "column": 15,
+                    "op": "+",
+                    "left": {
+                      "kind": "Identifier",
+                      "line": 8,
+                      "column": 15,
+                      "name": "sum"
+                    },
+                    "right": {
+                      "kind": "Identifier",
+                      "line": 8,
+                      "column": 21,
+                      "name": "x"
+                    }
+                  }
+                }
+              ]
+            },
+            "else_branch": {
+              "kind": "Block",
+              "line": 9,
+              "column": 12,
+              "statements": [
+                {
+                  "kind": "Assign",
+                  "line": 10,
+                  "column": 9,
+                  "name": "sum",
+                  "value": {
+                    "kind": "BinaryOp",
+                    "line": 10,
+                    "column": 15,
+                    "op": "+",
+                    "left": {
+                      "kind": "Identifier",
+                      "line": 10,
+                      "column": 15,
+                      "name": "sum"
+                    },
+                    "right": {
+                      "kind": "Number",
+                      "line": 10,
+                      "column": 21,
+                      "value": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "Assign",
+            "line": 12,
+            "column": 5,
+            "name": "x",
+            "value": {
+              "kind": "BinaryOp",
+              "line": 12,
+              "column": 9,
+              "op": "-",
+              "left": {
+                "kind": "Identifier",
+                "line": 12,
+                "column": 9,
+                "name": "x"
+              },
+              "right": {
+                "kind": "Number",
+                "line": 12,
+                "column": 13,
+                "value": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "Write",
+      "line": 15,
+      "column": 1,
+      "value": {
+        "kind": "Identifier",
+        "line": 15,
+        "column": 7,
+        "name": "sum"
+      }
+    }
+  ]
+}
