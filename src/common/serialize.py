@@ -21,6 +21,7 @@ from common.token import (
 
 __all__ = [
     "dump_json",
+    "dumps_json",
     "load_json",
     "write_text",
     "write_dot",
@@ -33,8 +34,8 @@ __all__ = [
     "read_ast",
 ]
 
-_IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_NUMBER_RE = re.compile(r"^[0-9]+$")
+_IDENT_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+_NUMBER_RE = re.compile(r"[0-9]+")
 _TOKEN_KEYS = frozenset({"type", "value", "line", "column"})
 
 
@@ -45,9 +46,62 @@ def _write_file(path: str | Path, text: str) -> None:
         handle.write(text)
 
 
+def dumps_json(obj: Any, *, indent: int = 2) -> str:
+    """迭代生成 JSON 文本（UTF-8 友好、2 空格缩进）。
+
+    不调用 ``json.dumps`` 处理容器，避免深层 AST 触发 Python 递归深度限制；
+    标量字符串等仍交给 ``json.dumps`` 完成正确的转义。
+    """
+    if not isinstance(indent, int) or indent < 0:
+        raise ValueError("indent 必须是非负整数")
+    out: list[str] = []
+    stack: list[tuple[str, Any, int]] = [("value", obj, 0)]
+    while stack:
+        task, value, depth = stack.pop()
+        if task == "literal":
+            out.append(value)
+            continue
+        if isinstance(value, dict):
+            if not value:
+                out.append("{}")
+                continue
+            out.append("{\n")
+            stack.append(("literal", " " * (indent * depth) + "}", depth))
+            items = list(value.items())
+            for index in range(len(items) - 1, -1, -1):
+                key, item = items[index]
+                suffix = ",\n" if index < len(items) - 1 else "\n"
+                stack.append(("literal", suffix, depth))
+                stack.append(("value", item, depth + 1))
+                stack.append(("literal", ": ", depth))
+                stack.append(
+                    (
+                        "literal",
+                        " " * (indent * (depth + 1))
+                        + json.dumps(key, ensure_ascii=False),
+                        depth,
+                    )
+                )
+            continue
+        if isinstance(value, (list, tuple)):
+            if not value:
+                out.append("[]")
+                continue
+            out.append("[\n")
+            stack.append(("literal", " " * (indent * depth) + "]", depth))
+            for index in range(len(value) - 1, -1, -1):
+                suffix = ",\n" if index < len(value) - 1 else "\n"
+                stack.append(("literal", suffix, depth))
+                stack.append(("value", value[index], depth + 1))
+                stack.append(("literal", " " * (indent * (depth + 1)), depth))
+            continue
+        out.append(json.dumps(value, ensure_ascii=False))
+    return "".join(out)
+
+
 def dump_json(obj: Any, path: str | Path) -> None:
     """把对象写成 UTF-8、``ensure_ascii=False``、2 空格缩进的 JSON 文件。"""
-    text = json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
+    text = dumps_json(obj, indent=2) + "\n"
     _write_file(path, text)
 
 
@@ -147,12 +201,12 @@ def _validate_token_dict(item: Any, index: int) -> Token:
     elif token_type == IDENT:
         if (
             not isinstance(value, str)
-            or not _IDENT_RE.match(value)
+            or not _IDENT_RE.fullmatch(value)
             or value in KEYWORDS
         ):
             raise ValueError(f"tokens[{index}] 的 IDENT 词素非法：{value!r}")
     elif token_type == NUMBER:
-        if not isinstance(value, str) or not _NUMBER_RE.match(value):
+        if not isinstance(value, str) or not _NUMBER_RE.fullmatch(value):
             raise ValueError(f"tokens[{index}] 的 NUMBER 词素非法：{value!r}")
     else:
         fixed = TOKEN_LEXEMES[token_type]

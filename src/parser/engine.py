@@ -63,6 +63,15 @@ class ParserEngine:
 
         while True:
             state = state_stack[-1]
+            if index >= len(stream):
+                last = context.eof_token
+                raise ParseError(
+                    "语法分析过程中 Token 流已耗尽，但分析尚未接受",
+                    line=last.line,
+                    column=last.column,
+                    lexeme=None,
+                    token_type=EOF_TYPE,
+                )
             token = stream[index]
             symbol = self.grammar.match_terminal(token)
             action = (

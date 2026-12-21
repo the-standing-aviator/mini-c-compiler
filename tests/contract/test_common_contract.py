@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,7 +22,12 @@ from common.errors import (  # noqa: E402
     RuntimeIRError,
 )
 from common.instruction import Instruction  # noqa: E402
-from common.serialize import ast_to_dot, read_ast, read_tokens  # noqa: E402
+from common.serialize import (  # noqa: E402
+    ast_to_dot,
+    read_ast,
+    read_tokens,
+    write_text,
+)
 from common.token import Token  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "demo"
@@ -113,6 +120,39 @@ class SerializeContractTest(unittest.TestCase):
             set(cases[0][0].to_dict()),
             {"op", "result", "arg1", "arg2"},
         )
+
+
+class TokenJsonValidationTest(unittest.TestCase):
+    def _read_single(self, token_type: str, value: object) -> list[Token]:
+        item = {
+            "type": token_type,
+            "value": value,
+            "line": 1,
+            "column": 1,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tokens.json"
+            write_text(json.dumps([item], ensure_ascii=False), path)
+            return read_tokens(path)
+
+    def test_trailing_newline_and_invalid_lexemes_are_rejected(self) -> None:
+        cases = [
+            ("IDENT", "x\n"),
+            ("IDENT", "x y"),
+            ("IDENT", "1abc"),
+            ("IDENT", ""),
+            ("NUMBER", "1 "),
+            ("NUMBER", "1\n"),
+            ("NUMBER", ""),
+        ]
+        for token_type, value in cases:
+            with self.subTest(token_type=token_type, value=value):
+                with self.assertRaises(ValueError):
+                    self._read_single(token_type, value)
+
+    def test_valid_ident_and_number_are_accepted(self) -> None:
+        self.assertEqual(self._read_single("IDENT", "x_1")[0].value, "x_1")
+        self.assertEqual(self._read_single("NUMBER", "007")[0].value, "007")
 
 
 if __name__ == "__main__":

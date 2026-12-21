@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,7 +14,11 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import parser.__main__ as cli  # noqa: E402
+from common.serialize import write_tokens  # noqa: E402
+from common.token import Token  # noqa: E402
 from parser.errors import ParseError  # noqa: E402
+
+GRAMMAR = HERE.parents[1] / "rules" / "grammar.txt"
 
 
 class ParserCliTest(unittest.TestCase):
@@ -76,6 +81,54 @@ class ParserCliTest(unittest.TestCase):
                 ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", "out"]
             )
         self.assertEqual(rc, 1)
+
+
+class OverwriteProtectionTest(unittest.TestCase):
+    def test_run_refuses_to_overwrite_tokens_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            tokens_path = directory / "ast.json"
+            write_tokens(
+                [
+                    Token("KW_INT", "int", 1, 1),
+                    Token("IDENT", "x", 1, 5),
+                    Token("SEMI", ";", 1, 6),
+                    Token("EOF", None, 1, 7),
+                ],
+                tokens_path,
+            )
+            original = tokens_path.read_text(encoding="utf-8")
+            rc = cli.main(
+                [
+                    "run",
+                    "--grammar",
+                    str(GRAMMAR),
+                    "--tokens",
+                    str(tokens_path),
+                    "--out",
+                    str(directory),
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertEqual(tokens_path.read_text(encoding="utf-8"), original)
+
+    def test_gen_refuses_to_overwrite_grammar_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            grammar_path = directory / "parse_table.json"
+            original = GRAMMAR.read_text(encoding="utf-8")
+            grammar_path.write_text(original, encoding="utf-8")
+            rc = cli.main(
+                [
+                    "gen",
+                    "--grammar",
+                    str(grammar_path),
+                    "--out",
+                    str(directory),
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertEqual(grammar_path.read_text(encoding="utf-8"), original)
 
 
 if __name__ == "__main__":

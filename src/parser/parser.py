@@ -15,7 +15,7 @@ from pathlib import Path
 from common.ast import Program
 from common.token import Token
 
-from .actions import resolve_action
+from .actions import resolve_action, validate_grammar
 from .engine import ParserEngine
 from .errors import ParseError
 from .first_follow import format_first_follow
@@ -39,6 +39,7 @@ class Parser:
     def __init__(self, grammar_path: str | Path) -> None:
         self.grammar_path = Path(grammar_path)
         self.grammar: Grammar = parse_grammar_file(self.grammar_path)
+        validate_grammar(self.grammar)
         self.table: SLRTable = build_slr_table(self.grammar)
         self._engine = ParserEngine(self.grammar, self.table, resolve_action)
 

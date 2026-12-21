@@ -25,9 +25,50 @@ from common.token import Token
 
 from .engine import Action, ActionContext
 from .errors import ParseError
-from .grammar import Production
+from .grammar import Grammar, Production
 
-__all__ = ["resolve_action", "registered_productions"]
+__all__ = ["resolve_action", "registered_productions", "validate_grammar"]
+
+
+EXPECTED_PRODUCTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("S", ("Program",)),
+    ("Program", ("StatementList",)),
+    ("StatementList", ("Statement", "StatementList")),
+    ("StatementList", ()),
+    ("Statement", ("VarDecl",)),
+    ("Statement", ("AssignStmt",)),
+    ("Statement", ("IfStmt",)),
+    ("Statement", ("WhileStmt",)),
+    ("Statement", ("ReadStmt",)),
+    ("Statement", ("WriteStmt",)),
+    ("Statement", ("CompoundStmt",)),
+    ("VarDecl", ("int", "IDENT", ";")),
+    ("VarDecl", ("int", "IDENT", "=", "Expr", ";")),
+    ("AssignStmt", ("IDENT", "=", "Expr", ";")),
+    ("CompoundStmt", ("{", "StatementList", "}")),
+    ("IfStmt", ("if", "(", "Expr", ")", "Statement")),
+    ("IfStmt", ("if", "(", "Expr", ")", "Statement", "else", "Statement")),
+    ("WhileStmt", ("while", "(", "Expr", ")", "Statement")),
+    ("ReadStmt", ("read", "(", "IDENT", ")", ";")),
+    ("WriteStmt", ("write", "(", "Expr", ")", ";")),
+    ("Expr", ("RelExpr",)),
+    ("RelExpr", ("AddExpr", "<", "AddExpr")),
+    ("RelExpr", ("AddExpr", ">", "AddExpr")),
+    ("RelExpr", ("AddExpr", "==", "AddExpr")),
+    ("RelExpr", ("AddExpr", "!=", "AddExpr")),
+    ("RelExpr", ("AddExpr", "<=", "AddExpr")),
+    ("RelExpr", ("AddExpr", ">=", "AddExpr")),
+    ("RelExpr", ("AddExpr",)),
+    ("AddExpr", ("AddExpr", "+", "Term")),
+    ("AddExpr", ("AddExpr", "-", "Term")),
+    ("AddExpr", ("Term",)),
+    ("Term", ("Term", "*", "Factor")),
+    ("Term", ("Term", "/", "Factor")),
+    ("Term", ("Factor",)),
+    ("Factor", ("IDENT",)),
+    ("Factor", ("NUMBER",)),
+    ("Factor", ("(", "Expr", ")")),
+)
 
 
 _ACTIONS: dict[int, Action] = {}
@@ -275,3 +316,39 @@ def resolve_action(production: Production) -> Action:
         raise ParseError(
             f"产生式 {production.index} 缺少语义动作：{production}"
         ) from exc
+
+
+def validate_grammar(grammar: Grammar) -> None:
+    """检查文法与按编号注册的 Mini-C 语义动作是否一致。
+
+    生成器本身可以处理任意文法，但本模块的语义动作固定对应任务书的 37 条
+    产生式。若产生式顺序或内容发生变化，应在构造阶段明确拒绝，不能静默
+    套用错误动作生成 AST。
+    """
+    actual = [(production.lhs, production.rhs) for production in grammar.productions]
+    if len(actual) != len(EXPECTED_PRODUCTIONS):
+        raise ParseError(
+            "文法与 Mini-C 语义动作不兼容："
+            f"期望 {len(EXPECTED_PRODUCTIONS)} 条产生式，实际 {len(actual)} 条"
+        )
+    for index, (expected_lhs, expected_rhs) in enumerate(
+        EXPECTED_PRODUCTIONS, start=1
+    ):
+        production = grammar.productions[index - 1]
+        if (production.lhs, production.rhs) != (expected_lhs, expected_rhs):
+            expected = Production(index=index, lhs=expected_lhs, rhs=expected_rhs)
+            raise ParseError(
+                "文法与 Mini-C 语义动作不兼容："
+                f"第 {index} 条产生式应为 {expected}，实际为 {production}。"
+                "请保持任务书规定的产生式顺序与内容。"
+            )
+    missing_actions = [
+        index
+        for index in range(1, len(EXPECTED_PRODUCTIONS) + 1)
+        if index not in _ACTIONS
+    ]
+    if missing_actions:
+        raise ParseError(
+            "语义动作注册不完整，缺少产生式编号："
+            + ", ".join(map(str, missing_actions))
+        )

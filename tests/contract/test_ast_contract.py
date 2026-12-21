@@ -160,6 +160,30 @@ class ASTSerializationTest(unittest.TestCase):
         self.assertNotIn("\\u", text)
         self.assertEqual(json.loads(text)["statements"][0]["name"], "变量")
 
+    def test_to_json_matches_standard_json_format(self) -> None:
+        program = Program(
+            line=1,
+            column=1,
+            statements=[
+                Assign(
+                    line=1,
+                    column=1,
+                    name="x",
+                    value=BinaryOp(
+                        line=1,
+                        column=5,
+                        op="+",
+                        left=Number(line=1, column=5, value=1),
+                        right=Number(line=1, column=9, value=2),
+                    ),
+                )
+            ],
+        )
+        self.assertEqual(
+            program.to_json(),
+            json.dumps(program.to_dict(), ensure_ascii=False, indent=2),
+        )
+
     def test_child_edges_cover_all_children(self) -> None:
         program = Program(
             line=1,

@@ -9,7 +9,8 @@
 - 终结符可写 Token 类型名（如 ``IDENT``、``NUMBER``）或固定词素
   （如 ``int``、``;``、``<=``）；固定词素和 Token 类型按 ``common.token``
   的映射统一成同一写法；
-- ``EOF`` 在文法中由生成器映射为 ``$``，不需要手工写入。
+- ``EOF`` 与 ``$`` 是系统保留的结束符，由引擎隐式处理，禁止在产生式右部
+  或 ``%start`` 中显式书写。
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ __all__ = [
 ]
 
 EOF_TERMINAL = "$"
+_RESERVED_END_SYMBOLS: frozenset[str] = frozenset({EOF, EOF_TERMINAL})
 EPSILON_WORDS: frozenset[str] = frozenset(
     {"ε", "epsilon", "eps", "EPSILON", "EPS"}
 )
@@ -179,6 +181,13 @@ def parse_grammar(text: str, *, name: str = "<grammar>") -> Grammar:
                 )
             if explicit_start is not None:
                 raise _grammar_error(name, "重复的 %start 指令", line=lineno)
+            if parts[1] in _RESERVED_END_SYMBOLS:
+                raise _grammar_error(
+                    name,
+                    f"%start 不能使用系统保留的结束符 {parts[1]!r}",
+                    line=lineno,
+                    lexeme=parts[1],
+                )
             explicit_start = parts[1]
             explicit_start_line = lineno
             continue
@@ -193,6 +202,13 @@ def parse_grammar(text: str, *, name: str = "<grammar>") -> Grammar:
             )
 
         lhs = lhs_text.strip()
+        if lhs in _RESERVED_END_SYMBOLS:
+            raise _grammar_error(
+                name,
+                f"EOF 与 $ 是系统保留的结束符，不能作为非终结符：{lhs!r}",
+                line=lineno,
+                lexeme=lhs,
+            )
         if not _NONTERMINAL_NAME.match(lhs):
             raise _grammar_error(
                 name, f"左部 {lhs!r} 不是合法的非终结符名", line=lineno, lexeme=lhs
@@ -240,16 +256,21 @@ def parse_grammar(text: str, *, name: str = "<grammar>") -> Grammar:
             if len(symbol) >= 2 and symbol.startswith('"') and symbol.endswith('"'):
                 symbol = symbol[1:-1]
 
+            if symbol in _RESERVED_END_SYMBOLS:
+                raise _grammar_error(
+                    name,
+                    f"EOF 与 $ 是系统保留的结束符，不能显式出现在 {lhs} 的产生式右部",
+                    line=lineno,
+                    lexeme=symbol,
+                )
+
             if symbol in nonterminals:
                 canonical_rhs.append(symbol)
                 continue
 
             if symbol in TOKEN_TYPES:
-                if symbol == EOF:
-                    canonical = EOF_TERMINAL
-                else:
-                    lexeme = TOKEN_LEXEMES[symbol]
-                    canonical = lexeme if lexeme is not None else symbol
+                lexeme = TOKEN_LEXEMES[symbol]
+                canonical = lexeme if lexeme is not None else symbol
                 terminals.add(canonical)
                 canonical_rhs.append(canonical)
                 continue
@@ -257,11 +278,6 @@ def parse_grammar(text: str, *, name: str = "<grammar>") -> Grammar:
             if symbol in _FIXED_LEXEMES:
                 terminals.add(symbol)
                 canonical_rhs.append(symbol)
-                continue
-
-            if symbol == EOF_TERMINAL:
-                terminals.add(EOF_TERMINAL)
-                canonical_rhs.append(EOF_TERMINAL)
                 continue
 
             if _NONTERMINAL_NAME.match(symbol) or (symbol.isupper() and symbol):

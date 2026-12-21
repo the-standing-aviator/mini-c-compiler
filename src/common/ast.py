@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, fields
 from typing import Any, ClassVar, Iterator
 
@@ -48,20 +47,42 @@ class ASTNode:
     # -- 序列化 ---------------------------------------------------------
 
     def to_dict(self) -> dict[str, Any]:
-        """递归输出 ``kind``、``line``、``column`` 和全部语义字段。"""
-        payload: dict[str, Any] = {
-            "kind": self.kind,
-            "line": self.line,
-            "column": self.column,
-        }
-        for f in fields(self):
-            if f.name in ("line", "column"):
-                continue
-            payload[f.name] = _encode(getattr(self, f.name))
-        return payload
+        """输出 ``kind``、``line``、``column`` 和全部语义字段。
+
+        使用显式栈代替递归，因此连续左结合表达式形成的深层 AST 不会触发
+        Python 的递归深度限制。
+        """
+        root_payload = _node_payload(self)
+        stack: list[tuple[ASTNode, dict[str, Any]]] = [(self, root_payload)]
+        while stack:
+            node, payload = stack.pop()
+            for f in fields(node):
+                if f.name in ("line", "column"):
+                    continue
+                value = getattr(node, f.name)
+                if isinstance(value, ASTNode):
+                    child_payload = _node_payload(value)
+                    payload[f.name] = child_payload
+                    stack.append((value, child_payload))
+                elif isinstance(value, list):
+                    items: list[Any] = []
+                    for item in value:
+                        if isinstance(item, ASTNode):
+                            child_payload = _node_payload(item)
+                            items.append(child_payload)
+                            stack.append((item, child_payload))
+                        else:
+                            items.append(item)
+                    payload[f.name] = items
+                else:
+                    payload[f.name] = value
+        return root_payload
 
     def to_json(self, *, indent: int = 2) -> str:
-        return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent)
+        # 延迟导入避免 ast 与 serialize 的循环依赖；JSON 文本同样用显式栈生成。
+        from common.serialize import dumps_json
+
+        return dumps_json(self.to_dict(), indent=indent)
 
     @classmethod
     def from_dict(cls, data: Any) -> "ASTNode":
@@ -81,28 +102,117 @@ class ASTNode:
 
     @classmethod
     def _from_dict_fields(cls, data: dict[str, Any]) -> "ASTNode":
-        field_names = [f.name for f in fields(cls) if f.name not in ("line", "column")]
-        expected = {"kind", "line", "column"} | set(field_names)
-        keys = set(data)
-        missing = expected - keys
-        if missing:
-            raise ValueError(
-                f"{cls.kind} 节点缺少字段：{', '.join(sorted(missing))}"
-            )
-        extra = keys - expected
-        if extra:
-            raise ValueError(
-                f"{cls.kind} 节点包含未知字段：{', '.join(sorted(extra))}"
-            )
+        """迭代构建节点，避免深层 AST 的反序列化递归。
 
-        kwargs: dict[str, Any] = {
-            "line": _require_int(data["line"], "line"),
-            "column": _require_int(data["column"], "column"),
-        }
-        specs = _FIELD_SPECS[cls.kind]
-        for name in field_names:
-            kwargs[name] = _convert_field(name, specs[name], data[name])
-        return cls(**kwargs)
+        第一遍按前序收集节点字典并校验结构，第二遍逆序构建节点，使父节点
+        需要子节点时子节点已经存在。
+        """
+        nodes: list[tuple[type[ASTNode], dict[str, Any]]] = []
+        stack: list[dict[str, Any]] = [data]
+        while stack:
+            current = stack.pop()
+            if not isinstance(current, dict):
+                raise ValueError("AST 节点必须是 JSON 对象")
+            kind = current.get("kind")
+            if not isinstance(kind, str):
+                raise ValueError("AST 节点缺少字符串字段 'kind'")
+            node_cls = _NODE_BY_KIND.get(kind)
+            if node_cls is None:
+                raise ValueError(f"未知的 AST 节点类型：{kind!r}")
+
+            field_names = [
+                f.name for f in fields(node_cls) if f.name not in ("line", "column")
+            ]
+            expected = {"kind", "line", "column"} | set(field_names)
+            keys = set(current)
+            missing = expected - keys
+            if missing:
+                raise ValueError(
+                    f"{node_cls.kind} 节点缺少字段：{', '.join(sorted(missing))}"
+                )
+            extra = keys - expected
+            if extra:
+                raise ValueError(
+                    f"{node_cls.kind} 节点包含未知字段：{', '.join(sorted(extra))}"
+                )
+            _require_int(current["line"], "line")
+            _require_int(current["column"], "column")
+
+            specs = _FIELD_SPECS[node_cls.kind]
+            for name in field_names:
+                spec_kind, _allowed = specs[name]
+                value = current[name]
+                if spec_kind == "str":
+                    if not isinstance(value, str):
+                        raise ValueError(f"字段 {name} 必须是字符串")
+                elif spec_kind == "int":
+                    _require_int(value, name)
+                elif spec_kind == "node":
+                    if not isinstance(value, dict):
+                        raise ValueError(f"字段 {name} 必须是 AST 节点对象")
+                    stack.append(value)
+                elif spec_kind == "node_or_none":
+                    if value is not None:
+                        if not isinstance(value, dict):
+                            raise ValueError(f"字段 {name} 必须是 AST 节点对象或 null")
+                        stack.append(value)
+                elif spec_kind == "list":
+                    if not isinstance(value, list):
+                        raise ValueError(f"字段 {name} 必须是节点列表")
+                    for item in value:
+                        if not isinstance(item, dict):
+                            raise ValueError(f"字段 {name} 必须是节点列表")
+                        stack.append(item)
+                else:
+                    raise ValueError(f"未知的字段规格：{spec_kind}")
+            nodes.append((node_cls, current))
+
+        built: dict[int, ASTNode] = {}
+        for node_cls, current in reversed(nodes):
+            field_names = [
+                f.name for f in fields(node_cls) if f.name not in ("line", "column")
+            ]
+            specs = _FIELD_SPECS[node_cls.kind]
+            kwargs: dict[str, Any] = {
+                "line": current["line"],
+                "column": current["column"],
+            }
+            for name in field_names:
+                spec_kind, allowed = specs[name]
+                value = current[name]
+                if spec_kind in ("str", "int"):
+                    kwargs[name] = value
+                elif spec_kind == "node":
+                    child = built[id(value)]
+                    if child.kind not in allowed:
+                        raise ValueError(f"字段 {name} 不能接受 {child.kind} 节点")
+                    kwargs[name] = child
+                elif spec_kind == "node_or_none":
+                    if value is None:
+                        kwargs[name] = None
+                    else:
+                        child = built[id(value)]
+                        if child.kind not in allowed:
+                            raise ValueError(
+                                f"字段 {name} 不能接受 {child.kind} 节点"
+                            )
+                        kwargs[name] = child
+                elif spec_kind == "list":
+                    children: list[ASTNode] = []
+                    for item in value:
+                        child = built[id(item)]
+                        if child.kind not in allowed:
+                            raise ValueError(
+                                f"字段 {name} 不能接受 {child.kind} 节点"
+                            )
+                        children.append(child)
+                    kwargs[name] = children
+            built[id(current)] = node_cls(**kwargs)
+
+        result = built[id(data)]
+        if result.kind != cls.kind:
+            raise ValueError(f"AST 根节点类型应为 {cls.kind}，实际为 {result.kind}")
+        return result
 
     # -- 遍历 -----------------------------------------------------------
 
@@ -137,12 +247,17 @@ class ASTNode:
         return f"{head} ({self.line}:{self.column})"
 
 
-def _encode(value: Any) -> Any:
-    if isinstance(value, ASTNode):
-        return value.to_dict()
-    if isinstance(value, list):
-        return [_encode(item) for item in value]
-    return value
+def _node_payload(node: ASTNode) -> dict[str, Any]:
+    """为一个节点创建按键序预填的字典壳，子节点稍后迭代填充。"""
+    payload: dict[str, Any] = {
+        "kind": node.kind,
+        "line": node.line,
+        "column": node.column,
+    }
+    for f in fields(node):
+        if f.name not in ("line", "column"):
+            payload[f.name] = None
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -278,9 +393,12 @@ AST_NODE_KINDS: frozenset[str] = frozenset(
 
 def walk(node: ASTNode) -> Iterator[ASTNode]:
     """按字段顺序前序遍历，列表按源码顺序访问，跳过空子节点。"""
-    yield node
-    for _, child in node.child_edges():
-        yield from walk(child)
+    stack: list[ASTNode] = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        for _, child in reversed(current.child_edges()):
+            stack.append(child)
 
 
 _STATEMENT_KINDS = frozenset(
@@ -342,53 +460,15 @@ def _require_int(value: Any, name: str) -> int:
     return value
 
 
-def _convert_field(
-    name: str,
-    spec: tuple[str, frozenset[str]],
-    value: Any,
-) -> Any:
-    kind, allowed = spec
-    if kind == "str":
-        if not isinstance(value, str):
-            raise ValueError(f"字段 {name} 必须是字符串")
-        return value
-    if kind == "int":
-        return _require_int(value, name)
-    if kind == "node":
-        node = ASTNode.from_dict(value)
-        if node.kind not in allowed:
-            raise ValueError(f"字段 {name} 不能接受 {node.kind} 节点")
-        return node
-    if kind == "node_or_none":
-        if value is None:
-            return None
-        node = ASTNode.from_dict(value)
-        if node.kind not in allowed:
-            raise ValueError(f"字段 {name} 不能接受 {node.kind} 节点")
-        return node
-    if kind == "list":
-        if not isinstance(value, list):
-            raise ValueError(f"字段 {name} 必须是节点列表")
-        nodes: list[ASTNode] = []
-        for item in value:
-            node = ASTNode.from_dict(item)
-            if node.kind not in allowed:
-                raise ValueError(f"字段 {name} 不能接受 {node.kind} 节点")
-            nodes.append(node)
-        return nodes
-    raise ValueError(f"未知的字段规格：{kind}")
-
-
 def format_ast(node: ASTNode, *, indent: str = "  ") -> str:
     """把 AST 渲染成缩进文本，便于检查与日志输出。"""
     lines: list[str] = []
-
-    def visit(current: ASTNode, depth: int, edge: str) -> None:
+    stack: list[tuple[ASTNode, int, str]] = [(node, 0, "")]
+    while stack:
+        current, depth, edge = stack.pop()
         prefix = indent * depth
         label = f"{edge}: " if edge else ""
         lines.append(f"{prefix}{label}{current}")
-        for name, child in current.child_edges():
-            visit(child, depth + 1, name)
-
-    visit(node, 0, "")
+        for name, child in reversed(current.child_edges()):
+            stack.append((child, depth + 1, name))
     return "\n".join(lines)

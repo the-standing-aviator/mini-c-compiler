@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -24,6 +25,29 @@ from common.serialize import (
 from .parser import build_parser
 
 __all__ = ["main"]
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """判断两个路径是否指向同一个文件（兼容相对路径、大小写与符号链接）。"""
+    try:
+        if first.exists() and second.exists() and os.path.samefile(first, second):
+            return True
+    except OSError:
+        pass
+    try:
+        return first.resolve() == second.resolve()
+    except OSError:
+        return False
+
+
+def _reject_output_conflicts(outputs: list[Path], inputs: list[Path]) -> None:
+    for output in outputs:
+        for source in inputs:
+            if _same_file(output, source):
+                raise ValueError(
+                    f"输出文件 {output} 与输入/文法文件 {source} 冲突，"
+                    "已中止（不会覆盖输入）"
+                )
 
 
 def _build_argument_parser() -> argparse.ArgumentParser:
@@ -45,12 +69,19 @@ def _build_argument_parser() -> argparse.ArgumentParser:
 
 
 def _run_gen(args: argparse.Namespace) -> int:
-    analysis_parser = build_parser(args.grammar)
     out_dir = Path(args.out) if args.out else Path("output") / "_generated"
-    write_text(analysis_parser.first_follow_text(), out_dir / "first_follow.txt")
-    write_text(analysis_parser.lr0_items_text(), out_dir / "lr0_items.txt")
-    dump_json(analysis_parser.parse_table_dict(), out_dir / "parse_table.json")
-    write_text(analysis_parser.conflicts_text(), out_dir / "parse_conflicts.txt")
+    outputs = [
+        out_dir / "first_follow.txt",
+        out_dir / "lr0_items.txt",
+        out_dir / "parse_table.json",
+        out_dir / "parse_conflicts.txt",
+    ]
+    _reject_output_conflicts(outputs, [Path(args.grammar)])
+    analysis_parser = build_parser(args.grammar)
+    write_text(analysis_parser.first_follow_text(), outputs[0])
+    write_text(analysis_parser.lr0_items_text(), outputs[1])
+    dump_json(analysis_parser.parse_table_dict(), outputs[2])
+    write_text(analysis_parser.conflicts_text(), outputs[3])
     return 0
 
 
@@ -60,12 +91,16 @@ def _default_run_output(tokens_path: str) -> Path:
 
 
 def _run_run(args: argparse.Namespace) -> int:
+    out_dir = Path(args.out) if args.out else _default_run_output(args.tokens)
+    outputs = [out_dir / "ast.json", out_dir / "ast.dot"]
+    _reject_output_conflicts(
+        outputs, [Path(args.grammar), Path(args.tokens)]
+    )
     tokens = read_tokens(args.tokens)
     analysis_parser = build_parser(args.grammar)
     ast = analysis_parser.parse(tokens)
-    out_dir = Path(args.out) if args.out else _default_run_output(args.tokens)
-    write_ast(ast, out_dir / "ast.json")
-    write_ast_dot(ast, out_dir / "ast.dot")
+    write_ast(ast, outputs[0])
+    write_ast_dot(ast, outputs[1])
     return 0
 
 
