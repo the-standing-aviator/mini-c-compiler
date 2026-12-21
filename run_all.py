@@ -42,6 +42,7 @@ ARTIFACT_NAMES = (
     "ir.txt",
     "run.txt",
     ".lexer_manifest.json",
+    ".irgen_manifest.json",
 )
 _PROGRAM_RE = re.compile(r"[^0-9A-Za-z_.-]")
 _RESERVED_PROGRAMS = {"", ".", "..", "_generated"}
@@ -102,6 +103,7 @@ def _requested_names(stage: str, execute: bool) -> set[str]:
         names.update(("ast.json", "ast.dot"))
     if stage == "irgen":
         names.add("ir.txt")
+        names.add(".irgen_manifest.json")
         if execute:
             names.add("run.txt")
     return names
@@ -289,15 +291,23 @@ def _run(args: argparse.Namespace) -> int:
         # 运行时失败由 IRGen 写出 run.txt；此时保留 ir.txt 与 run.txt。
         run_path = out_dir / "run.txt"
         if args.execute and code == 1 and run_path.is_file():
-            _record(out_dir, ("ir.txt", "run.txt"), managed)
+            _record(
+                out_dir,
+                ("ir.txt", "run.txt", ".irgen_manifest.json"),
+                managed,
+            )
             save_manifest()
             return code
-        names: tuple[str, ...] = ("ir.txt", "run.txt") if args.execute else ("ir.txt",)
+        names = (
+            ("ir.txt", "run.txt", ".irgen_manifest.json")
+            if args.execute
+            else ("ir.txt", ".irgen_manifest.json")
+        )
         _unlink_outputs(out_dir, names)
         save_manifest()
         return code
 
-    _record(out_dir, ("ir.txt",), managed)
+    _record(out_dir, ("ir.txt", ".irgen_manifest.json"), managed)
     if args.execute:
         _record(out_dir, ("run.txt",), managed)
     save_manifest()

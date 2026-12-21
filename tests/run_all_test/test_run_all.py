@@ -66,6 +66,7 @@ class RunAllTest(unittest.TestCase):
                 (DEMO / "ir.txt").read_text(encoding="utf-8"),
             )
             self.assertFalse((out / "run.txt").exists())
+            self.assertTrue((out / ".irgen_manifest.json").is_file())
 
             code, error = self.call(
                 [str(DEMO / "source.minic"), "--stage", "parser", "--out", str(out)]
@@ -75,6 +76,7 @@ class RunAllTest(unittest.TestCase):
                 _visible_files(out),
                 {"tokens.json", "ast.json", "ast.dot", "notes.txt"},
             )
+            self.assertFalse((out / ".irgen_manifest.json").exists())
 
             code, error = self.call(
                 [str(DEMO / "source.minic"), "--stage", "lexer", "--out", str(out)]
