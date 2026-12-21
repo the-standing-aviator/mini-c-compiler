@@ -1,14 +1,18 @@
-"""Mini-C 编译器统一的错误记录与异常。
-
-契约依据：docs/interface_contract.md v0.3 §3.4。
-阶段包只重新导出自己的异常类（如 ``lexer.LexError``），错误记录与基类集中
-放在本模块，避免各阶段各自实现导致格式不一致。
-"""
+"""Mini-C 编译器的统一错误模型（契约 3.4 节）。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import ClassVar
+
+__all__ = [
+    "ErrorRecord",
+    "CompilerError",
+    "LexError",
+    "ParseError",
+    "IRError",
+    "RuntimeIRError",
+]
 
 _STAGE_TEXT = {
     "lexer": "词法",
@@ -20,7 +24,7 @@ _STAGE_TEXT = {
 
 @dataclass(frozen=True)
 class ErrorRecord:
-    """一条可序列化的编译/运行错误记录。"""
+    """一条编译器诊断记录。"""
 
     stage: str
     message: str
@@ -30,14 +34,14 @@ class ErrorRecord:
     token_type: str | None = None
 
     def format(self) -> str:
-        """返回形如 ``词法错误 [2:5]：无法识别的字符 '@'`` 的文本。"""
-        line = "-" if self.line is None else str(self.line)
-        column = "-" if self.column is None else str(self.column)
+        if self.line is None or self.column is None:
+            position = "[-:-]"
+        else:
+            position = f"[{self.line}:{self.column}]"
         stage_text = _STAGE_TEXT.get(self.stage, self.stage)
-        return f"{stage_text}错误 [{line}:{column}]：{self.message}"
+        return f"{stage_text}错误 {position}：{self.message}"
 
-    def to_dict(self) -> dict:
-        """序列化为固定六键的字典。"""
+    def to_dict(self) -> dict[str, object]:
         return {
             "stage": self.stage,
             "message": self.message,
@@ -49,9 +53,10 @@ class ErrorRecord:
 
 
 class CompilerError(Exception):
-    """各阶段编译错误基类。"""
+    """所有编译阶段错误的基类。"""
 
     stage: ClassVar[str] = ""
+    record: ErrorRecord
 
     def __init__(
         self,
@@ -69,9 +74,12 @@ class CompilerError(Exception):
             lexeme=lexeme,
             token_type=token_type,
         )
-        super().__init__(self.record.format())
+        super().__init__(message)
 
-    # 兼容按属性访问错误位置的写法。
+    @property
+    def message(self) -> str:
+        return self.record.message
+
     @property
     def line(self) -> int | None:
         return self.record.line
@@ -88,12 +96,14 @@ class CompilerError(Exception):
     def token_type(self) -> str | None:
         return self.record.token_type
 
-    @property
-    def message(self) -> str:
-        return self.record.message
+    def format(self) -> str:
+        return self.record.format()
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         return self.record.to_dict()
+
+    def __str__(self) -> str:
+        return self.record.format()
 
 
 class LexError(CompilerError):

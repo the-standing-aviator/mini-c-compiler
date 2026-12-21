@@ -76,6 +76,51 @@ def _strip_inline_comment(line: str) -> str:
     return line
 
 
+def _split_fields(line: str) -> list[str]:
+    """按空白拆分规则字段，保留引号、字符类和转义内的空白。"""
+    fields: list[str] = []
+    current: list[str] = []
+    in_quote = False
+    in_class = False
+    escaped = False
+
+    for ch in line:
+        if escaped:
+            current.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            current.append(ch)
+            escaped = True
+            continue
+        if in_quote:
+            current.append(ch)
+            if ch == '"':
+                in_quote = False
+            continue
+        if in_class:
+            current.append(ch)
+            if ch == "]":
+                in_class = False
+            continue
+        if ch == '"':
+            current.append(ch)
+            in_quote = True
+        elif ch == "[":
+            current.append(ch)
+            in_class = True
+        elif ch.isspace():
+            if current:
+                fields.append("".join(current))
+                current = []
+        else:
+            current.append(ch)
+
+    if current:
+        fields.append("".join(current))
+    return fields
+
+
 def _rule_error(message: str, line: int, column: int = 1, **extra) -> LexError:
     """构造并返回一条带规则位置的 LexError。"""
     return LexError(message, line=line, column=column, **extra)
@@ -107,7 +152,7 @@ def load_rules(rules_path: str | Path) -> list[LexRule]:
         if not line:
             continue
 
-        parts = line.split()
+        parts = _split_fields(line)
         if len(parts) not in (2, 3):
             raise _rule_error(
                 "规则格式应为「<Token 类型> <匹配模式> [优先级]」", line_no

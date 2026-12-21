@@ -90,6 +90,7 @@ class LexerContractTest(unittest.TestCase):
         self.assertEqual(error.record.stage, "lexer")
         self.assertIsNone(error.token_type)
         self.assertIn("词法错误 [2:3]", str(error))
+        self.assertEqual(error.format(), str(error))
         self.assertEqual(
             set(error.to_dict()),
             {"stage", "message", "line", "column", "lexeme", "token_type"},
@@ -98,6 +99,7 @@ class LexerContractTest(unittest.TestCase):
     def test_error_record_format_and_stage_text(self) -> None:
         err = LexError("无法识别的字符 '@'", 2, 5, lexeme="@")
         self.assertEqual(str(err), "词法错误 [2:5]：无法识别的字符 '@'")
+        self.assertEqual(err.format(), str(err))
         self.assertEqual(
             err.record.to_dict(),
             {

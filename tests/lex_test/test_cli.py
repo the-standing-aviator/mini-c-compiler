@@ -98,6 +98,220 @@ class LexerCliTest(unittest.TestCase):
                 )
             self.assertEqual(code, 2)
 
+    def test_failed_rerun_removes_managed_tokens_and_success_recreates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            out = work / "out"
+            good = work / "good.minic"
+            good.write_text("int x;\n", encoding="utf-8")
+            bad = work / "bad.minic"
+            bad.write_text("int @\n", encoding="utf-8")
+
+            self.assertEqual(
+                main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(good),
+                        "--out",
+                        str(out),
+                    ]
+                ),
+                0,
+            )
+            tokens = out / "tokens.json"
+            manifest = out / ".lexer_manifest.json"
+            self.assertTrue(tokens.exists())
+            self.assertTrue(manifest.exists())
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(data["tool"], "mini-c-lexer")
+            self.assertEqual(set(data["files"]), {"tokens.json"})
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(bad),
+                        "--out",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertFalse(tokens.exists())
+            self.assertFalse(manifest.exists())
+            self.assertIn("词法错误 [1:5]", err.getvalue())
+
+            self.assertEqual(
+                main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(good),
+                        "--out",
+                        str(out),
+                    ]
+                ),
+                0,
+            )
+            self.assertTrue(tokens.exists())
+            self.assertTrue(manifest.exists())
+
+    def test_failed_run_preserves_unmanaged_user_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            out = work / "out"
+            out.mkdir()
+            user_tokens = out / "tokens.json"
+            user_tokens.write_text('{"user": true}\n', encoding="utf-8")
+            bad = work / "bad.minic"
+            bad.write_text("int @\n", encoding="utf-8")
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(bad),
+                        "--out",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertEqual(
+                user_tokens.read_text(encoding="utf-8"), '{"user": true}\n'
+            )
+            self.assertFalse((out / ".lexer_manifest.json").exists())
+
+    def test_failed_run_preserves_modified_managed_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            out = work / "out"
+            good = work / "good.minic"
+            good.write_text("int x;\n", encoding="utf-8")
+            bad = work / "bad.minic"
+            bad.write_text("int @\n", encoding="utf-8")
+
+            self.assertEqual(
+                main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(good),
+                        "--out",
+                        str(out),
+                    ]
+                ),
+                0,
+            )
+            tokens = out / "tokens.json"
+            tokens.write_text("user modified\n", encoding="utf-8")
+
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(bad),
+                        "--out",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertEqual(
+                tokens.read_text(encoding="utf-8"), "user modified\n"
+            )
+
+    def test_run_refuses_to_overwrite_source_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            source = work / "tokens.json"
+            source.write_text("int x;\n", encoding="utf-8")
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(
+                    [
+                        "run",
+                        "--rules",
+                        str(RULES),
+                        "--source",
+                        str(source),
+                        "--out",
+                        str(work),
+                    ]
+                )
+            self.assertEqual(code, 2)
+            self.assertEqual(source.read_text(encoding="utf-8"), "int x;\n")
+            self.assertIn("拒绝覆盖", err.getvalue())
+
+    def test_run_refuses_to_overwrite_rules_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            out = work / "out"
+            out.mkdir()
+            rules = out / "tokens.json"
+            rules.write_text(RULES.read_text(encoding="utf-8"), encoding="utf-8")
+            before = rules.read_text(encoding="utf-8")
+            source = work / "source.minic"
+            source.write_text("int x;\n", encoding="utf-8")
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(
+                    [
+                        "run",
+                        "--rules",
+                        str(rules),
+                        "--source",
+                        str(source),
+                        "--out",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 2)
+            self.assertEqual(rules.read_text(encoding="utf-8"), before)
+            self.assertIn("拒绝覆盖", err.getvalue())
+
+    def test_gen_refuses_to_overwrite_rules_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            out = work / "out"
+            out.mkdir()
+            rules = out / "lex_report.txt"
+            rules.write_text(RULES.read_text(encoding="utf-8"), encoding="utf-8")
+            before = rules.read_text(encoding="utf-8")
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = main(
+                    [
+                        "gen",
+                        "--rules",
+                        str(rules),
+                        "--out",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 2)
+            self.assertEqual(rules.read_text(encoding="utf-8"), before)
+            self.assertEqual({path.name for path in out.iterdir()}, {"lex_report.txt"})
+            self.assertIn("拒绝覆盖", err.getvalue())
+
     def test_derive_out_dir(self) -> None:
         self.assertEqual(
             _derive_run_out("tests/mini_c_demo/basic.minic"),

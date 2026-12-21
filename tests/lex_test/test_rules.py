@@ -56,6 +56,20 @@ class RuleLoadingTest(_TempRulesMixin, unittest.TestCase):
         self.assertEqual(rules[1].pattern, "[#]")
         self.assertEqual(len(rules), 2)
 
+    def test_quoted_literal_preserves_spaces(self) -> None:
+        self.assertEqual(
+            self._pairs('IDENT "a b" 10  # trailing\n', "a b"),
+            [("IDENT", "a b"), ("EOF", None)],
+        )
+        rules = self._load('IDENT [a ] 10\n')
+        self.assertEqual(rules[0].pattern, "[a ]")
+
+    def test_escaped_space_in_pattern(self) -> None:
+        self.assertEqual(
+            self._pairs("IDENT a\\ b 10\n", "a b"),
+            [("IDENT", "a b"), ("EOF", None)],
+        )
+
     def test_quoted_literal_rule(self) -> None:
         self.assertEqual(
             self._pairs('OP_PLUS "+" 5\n', "+"),

@@ -6,12 +6,40 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from typing import Iterable
 
 from .dfa import DFA
 from .regex import OTHER
 
 MAX_CODE_POINT = 0x10FFFF
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """判断两个路径是否指向同一个实际文件（含符号链接/硬链接）。"""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        try:
+            return first.resolve() == second.resolve()
+        except OSError:
+            return False
+
+
+def ensure_outputs_not_inputs(
+    outputs: Iterable[str | Path],
+    protected_paths: Iterable[str | Path],
+) -> None:
+    """确认输出路径不会覆盖任何受保护的输入路径，否则抛出 ValueError。"""
+    protected = [Path(path) for path in protected_paths]
+    for output in outputs:
+        output_path = Path(output)
+        for source in protected:
+            if _same_file(output_path, source):
+                raise ValueError(
+                    f"输出文件与输入文件相同，拒绝覆盖：{output_path}（输入：{source}）"
+                )
 
 
 def _merge_ranges(ranges: list[list[int]]) -> list[list[int]]:
@@ -122,10 +150,22 @@ def generator_report_text(lexer) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_generator_report(lexer, out_dir: str | Path) -> dict[str, Path]:
-    """写入 docs/design.md 要求的全部词法生成器报告文件。"""
+def write_generator_report(
+    lexer,
+    out_dir: str | Path,
+    protected_paths: Iterable[str | Path] = (),
+) -> dict[str, Path]:
+    """写入 docs/design.md 要求的全部词法生成器报告文件。
+
+    Args:
+        lexer: Lexer 实例。
+        out_dir: 输出目录。
+        protected_paths: 不允许被覆盖的输入文件（如规则文件）。
+
+    Raises:
+        ValueError: 某个报告文件会覆盖受保护的输入文件。
+    """
     out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
 
     files = {
         "nfa_dot": out / "lex_nfa.dot",
@@ -134,6 +174,13 @@ def write_generator_report(lexer, out_dir: str | Path) -> dict[str, Path]:
         "dfa_dot": out / "lex_dfa.dot",
         "report": out / "lex_report.txt",
     }
+
+    protected = list(protected_paths)
+    rules_path = getattr(lexer, "rules_path", None)
+    if rules_path is not None:
+        protected.append(rules_path)
+    ensure_outputs_not_inputs(files.values(), protected)
+    out.mkdir(parents=True, exist_ok=True)
 
     files["nfa_dot"].write_text(lexer.to_nfa_dot(), encoding="utf-8")
     raw_json = dfa_to_dict(
