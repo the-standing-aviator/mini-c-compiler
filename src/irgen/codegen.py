@@ -1,7 +1,9 @@
 """Mini-C AST → 未优化的三地址代码，见契约 §6。"""
 
+from common.errors import IRError
+from common.instruction import BINARY_OPS, Instruction
+
 from .ast_input import ProgramLike, as_program
-from .model import BINARY_OPS, IRError, Instruction
 
 
 class IRGenerator:

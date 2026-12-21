@@ -3,7 +3,7 @@
 import re
 from typing import Protocol
 
-from .model import IRError
+from common.errors import IRError
 
 
 class ProgramLike(Protocol):

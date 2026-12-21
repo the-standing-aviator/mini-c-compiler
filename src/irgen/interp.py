@@ -4,7 +4,8 @@ import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .model import BINARY_OPS, ErrorRecord, Instruction, RuntimeIRError
+from common.errors import ErrorRecord, RuntimeIRError
+from common.instruction import BINARY_OPS, Instruction
 
 
 @dataclass

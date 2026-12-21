@@ -5,12 +5,12 @@ from pathlib import Path
 import re
 import sys
 
+from common.errors import IRError
 from common.serialize import load_json, write_instructions, write_text
 
 from .ast_input import InvalidAST
 from .codegen import generate
 from .interp import RunResult, execute
-from .model import IRError
 
 
 def _read_inputs(path: Path | None) -> list[int]:
