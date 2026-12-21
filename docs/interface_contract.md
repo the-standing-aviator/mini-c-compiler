@@ -277,10 +277,11 @@ def execute(code: list[Instruction],
 
 ## 8. 命令行与文件
 
-以下是目标命令，工作目录为仓库根目录。核心命令默认编译到 TAC。实现 §7 后通过 `--exec` 显式开启执行。
+在仓库根目录运行统一入口，无需设置 `PYTHONPATH`。默认编译到 TAC，追加 `--exec` 可解释执行并在终端逐行显示 `write` 的输出。
 
 ```text
 python run_all.py [SOURCE] [--stage lexer|parser|irgen] [--out DIR] [--exec [--stdin FILE]]
+python run_all.py --gen lexer|parser [--out DIR]
 ```
 
 | `--stage` | 执行范围 | 本次新增文件 |
@@ -293,6 +294,8 @@ python run_all.py [SOURCE] [--stage lexer|parser|irgen] [--out DIR] [--exec [--s
 - `--stdin FILE` 覆盖默认输入，每行一个有符号十进制整数，忽略空行及以 `#` 开头的注释行。非法行、单独使用 `--stdin` 或在非 IR 阶段使用 `--exec` 均退出 2。
 - 默认写入 `output/<program>/`。取源文件名去掉最后一个扩展名，将每个不属于 `[0-9A-Za-z_.-]` 的字符替换为 `_`。空名、`.`、`..` 和 `_generated` 需要显式指定 `--out`。`--out DIR` 直接指定最终目录。
 - 一键入口仅保留本次成功阶段的编译产物，失败阶段不写半成品。重跑时只处理本入口管理的产物，不能删除其他文件或覆盖输入。运行时失败仍保留 `run.txt`。
+- `--gen lexer` 和 `--gen parser` 分别生成词法、语法分析器报告，默认写入 `output/_generated/`。两种报告可共存。`--gen` 不接受源码、`--stage`、`--exec` 或 `--stdin`。
+- 统一入口在输出目录中用 `.run_all_manifest.json` 管理编译产物，两种报告分别使用 `.run_all_lexer_manifest.json` 和 `.run_all_parser_manifest.json`。同名文件未经登记或被手动修改时，改用 `--out` 指定新目录。
 - 渲染示例为 `dot -Tpng output/basic/ast.dot -o output/basic/ast.png`。答辩前准备可展示的 AST 图片。
 
 ### 独立运行
@@ -315,10 +318,10 @@ python -m irgen run --ast output/basic/ast.json --out output/basic
 [完整样例](../tests/contract/fixtures/demo/) 给出同一程序的源码、Token、AST、TAC 和可选执行结果。
 联调时可直接使用上游的预期文件，不必等待上游实现。JSON 按解析后的结构比较，文本按 LF 统一换行后比较。
 
-例如，IRGen 完成后可在设置好 `PYTHONPATH` 的终端中单独运行以下命令，再将 `output/demo/ir.txt` 与 [预期 TAC](../tests/contract/fixtures/demo/ir.txt) 比较。
+例如，可运行以下命令，再将 `output/demo/ir.txt` 与 [预期 TAC](../tests/contract/fixtures/demo/ir.txt) 比较。
 
 ```bash
-python -m irgen run --ast tests/contract/fixtures/demo/ast.json --out output/demo
+python run_all.py tests/contract/fixtures/demo/source.minic --exec --out output/demo
 ```
 
 ```c

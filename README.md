@@ -1,91 +1,48 @@
 # Mini-C Compiler
 
-编译原理课程期末项目：一个 mini-C 语言编译器实现。
+## 项目简介
 
-项目以词法规则（正规文法）和语法规则（上下文无关文法）为输入，构造词法分析器与语法分析器；源代码依次经过 **词法分析 → 语法分析 → 中间代码生成**，最终输出 Token 流、抽象语法树（AST）和中间代码（IR）。
+Mini-C Compiler 是一个用 Python 编写的编译原理课程项目。编译器根据[词法规则](rules/lex_rules.txt)和[文法规则](rules/grammar.txt)构造词法分析器和 SLR(1) 语法分析器，将 Mini-C 源程序逐步转换为 Token 流、抽象语法树（AST）和三地址代码（TAC）。内置解释器可以直接执行生成的三地址代码。
 
-> **当前进度**　编译入口仍是骨架，规则文件与三个编译阶段待实现。可先阅读 [v0.3 接口契约评审稿](docs/interface_contract.md)，使用 [demo 的预期产物](tests/contract/fixtures/demo/) 独立开发各阶段。
+Mini-C 支持整数变量声明与赋值、四则运算、关系比较、`if` / `else` 条件分支、`while` 循环以及 `read` 和 `write` 输入输出语句。
 
-## 项目目标
+## 项目目录
 
-- **词法分析器生成器**：读取词法规则，生成词法分析器；输入源代码，输出单词符号的内部表示。涉及的算法包括 Thompson 算法、子集构造法、等价状态法。
-- **语法分析器生成器**：读取文法规则，生成语法分析器；输入 Token 流，输出抽象语法树（AST），并对错误源代码给出报错信息。采用 SLR(1) 分析法（LR 门类）。
-- **中间代码生成**：遍历 AST，在内存中生成四元式列表，并由入口输出三地址代码（TAC）。
-- **可选扩展**：先支持 TAC 解释执行，再考虑简单优化和 LLVM 后端。
-
-## 计划支持的 mini-C 语言特性
-
-- 变量声明与初始化：`int x;`、`int x = expr;`
-- 赋值语句：`x = expr;`
-- 复合语句（代码块）：`{ ... }`
-- 条件分支：`if (expr) stmt` / `if (expr) stmt else stmt`
-- 循环语句：`while (expr) stmt`
-- 输入输出：`read(x);`、`write(expr);`
-- 算术运算：`+ - * /`（乘除优先级高于加减，左结合）
-- 关系运算：`< > == != <= >=`（不支持连续比较，如 `a < b < c`）
-- 括号表达式；`else` 与最近的未匹配 `if` 配对
-
-当前 Mini-C 文法不支持一元负号和连续比较。源码不支持注释。词法分析会识别逗号，语法分析会拒绝包含逗号的语句。
-
-## 目录结构
-
-```
+```text
 mini-c-compiler/
-├── README.md
-├── docs/              # 设计文档与说明
-├── rules/
-│   ├── lex_rules.txt  # 词法规则（正规文法）
-│   └── grammar.txt    # 语法规则（上下文无关文法）
+├── docs/                # 设计说明与接口契约
+├── rules/               # 词法规则与语法规则
 ├── src/
-│   ├── common/        # 各阶段共用的数据结构与工具
-│   ├── lexer/         # 词法分析器（生成器）
-│   ├── parser/        # 语法分析器（生成器）
-│   └── irgen/         # 中间代码生成器
+│   ├── common/          # 公共数据结构、错误处理与文件读写
+│   ├── lexer/           # 词法分析器生成与词法分析
+│   ├── parser/          # SLR(1) 分析表构造与语法分析
+│   └── irgen/           # 三地址代码生成与解释执行
 ├── tests/
-│   ├── lex_test/      # 词法分析测试用例
-│   ├── parse_test/    # 语法分析测试用例
-│   ├── contract/      # 各阶段之间的接口/契约测试
-│   └── mini_c_demo/   # Mini-C 示例程序
-├── output/            # 编译产物（Token、AST、IR 等）
-└── run_all.py         # 一键运行入口
+│   ├── lex_test/        # 词法分析测试
+│   ├── parse_test/      # 语法分析测试
+│   ├── ir_test/         # 中间代码生成与解释执行测试
+│   ├── contract/        # 模块接口测试与预期结果
+│   └── mini_c_demo/     # Mini-C 示例程序
+├── output/              # 编译产物与执行报告
+└── run_all.py           # 编译、解释执行与生成器报告的统一入口
 ```
 
-## 运行与联调
+## 运行指南
 
-使用 Python 3.10+ 和标准库。可选安装 Graphviz 的 `dot` 渲染 AST 图片。在仓库根目录运行以下命令可检查入口。
+使用 **Python 3.10 或更高版本**，无需安装第三方库或设置 `PYTHONPATH`。在项目根目录运行以下命令即可编译并执行 [basic.minic](tests/mini_c_demo/basic.minic)。
 
-```bash
-python run_all.py
+```powershell
+python run_all.py --exec
 ```
 
-目前该命令只初始化路径和输出目录，并提示“尚未实现任何编译阶段”。
+示例从 [basic.in](tests/mini_c_demo/basic.in) 读取 `5`，终端输出 **14**。在 `output/basic/` 中可以查看 Token 流、语法树、三地址代码 `ir.txt` 和执行报告 `run.txt`。
 
-按目标接口，无参数运行将编译 [basic.minic](tests/mini_c_demo/basic.minic)，在 `output/basic/` 生成 `tokens.json`、`ast.json`、`ast.dot` 和 `ir.txt`。解释器完成后，`python run_all.py --exec` 将读取 [basic.in](tests/mini_c_demo/basic.in) 中的 5，预期输出 [14](tests/mini_c_demo/basic.out)。
+| 其他用法 | 命令 |
+| --- | --- |
+| 只编译到三地址代码 | `python run_all.py` |
+| 只做词法分析 | `python run_all.py --stage lexer` |
+| 编译到语法树 | `python run_all.py --stage parser` |
+| 生成自动机或语法分析表报告 | `python run_all.py --gen lexer` 或 `python run_all.py --gen parser` |
+| 编译并执行指定程序 | `python run_all.py tests/mini_c_demo/nested.minic --exec` |
 
-各阶段可先用下面的固定数据联调。请将实际结果写入 `output/`，保留测试目录中的预期文件。
-
-| 阶段 | 输入 | 预期输出 |
-| --- | --- | --- |
-| 词法 | [source.minic](tests/contract/fixtures/demo/source.minic) | [tokens.json](tests/contract/fixtures/demo/tokens.json) |
-| 语法 | [tokens.json](tests/contract/fixtures/demo/tokens.json) | [ast.json](tests/contract/fixtures/demo/ast.json) |
-| 中间代码 | [ast.json](tests/contract/fixtures/demo/ast.json) | [ir.txt](tests/contract/fixtures/demo/ir.txt) |
-| 解释执行（可选） | 与 `ir.txt` 对应的四元式列表 | [run.txt](tests/contract/fixtures/demo/run.txt) |
-
-## 编译流程
-
-| 阶段 | 目录 | 输入 | 输出 |
-| ---- | ---- | ---- | ---- |
-| 词法分析 | `src/lexer/` | 源程序、`rules/lex_rules.txt` | Token 流（单词符号内部表示） |
-| 语法分析 | `src/parser/` | Token 流、`rules/grammar.txt` | 抽象语法树（AST） |
-| 中间代码生成 | `src/irgen/` | 抽象语法树（AST） | 三地址代码（TAC） |
-
-## 规则文件格式
-
-- `rules/lex_rules.txt`：每行格式为 `<Token 类型> <匹配模式> [优先级]`，`#` 开头为注释。
-- `rules/grammar.txt`：BNF 形式，支持 `<非终结符> -> <产生式>` 或 `::=`；空产生式写作 `ε`；`#` 开头为注释；可用 `%start` 指定开始符号。
-
-## 文档
-
-- [docs/interface_contract.md](docs/interface_contract.md)：各阶段接口契约（Token / AST / IR 格式、模块 API、错误处理与输出文件约定）。
-- [docs/design.md](docs/design.md) 记录规则格式、生成器报告、归约动作、控制流模板及验收用例。
-- `编译原理-期末项目(2026).pdf`：课程项目任务书（含 mini-C 词法与语法规则附录）。
+指定源码后，含 `read` 的程序需用 `--stdin 文件路径` 提供输入，每行一个整数。可用 `--out 目录` 更改输出位置。
