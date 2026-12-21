@@ -175,23 +175,102 @@ StatementList -> ε
 | (36) `Factor -> NUMBER` | `Number(int(value, 10))`，位置取该 Token |
 | (37) `Factor -> ( Expr )` | 折叠，**直接返回内部 Expr 节点，不修改其 `line/column`**（不建括号节点） |
 
-## 控制流模板
+## 中间代码生成与解释执行
 
-`gen_expr` 产生必要的指令并返回操作数，`gen_stmt` 追加语句指令。下列尖括号内容表示按需展开的子树，标签代号在生成时替换为 `L0`、`L1` 等。
+[IRGen](../src/irgen/) 接收语法分析器返回的 `Program` 对象或从 `ast.json` 读取的字典。`generate(ast)` 在内存中生成四元式列表。命令行入口将列表写成三地址代码（TAC），指定 `--exec` 时还会把同一份列表交给解释器。
+
+| 文件 | 职责 |
+| --- | --- |
+| [`__init__.py`](../src/irgen/__init__.py) | 对外提供 `generate`、`IRGenerator`、`Instruction` 和 `IRError` |
+| [`__main__.py`](../src/irgen/__main__.py) | 解析命令行参数，读取 AST 和输入数据，管理输出文件与退出码 |
+| [`ast_input.py`](../src/irgen/ast_input.py) | `as_program` 将 `Program` 转为字典，用显式栈校验根节点、子节点类型、字段和源码位置 |
+| [`codegen.py`](../src/irgen/codegen.py) | `_stmt` 按源码顺序翻译语句，`_expr` 按后序遍历翻译表达式，`_label` 分配跳转标签 |
+| [`interp.py`](../src/irgen/interp.py) | `execute` 解释执行四元式，返回输出、用户变量终值、执行步数和错误记录 |
+
+### 从表达式到四元式
+
+语法分析器在构造 AST 时已经处理了运算优先级。以 `write(x + y * z);` 为例，`Write` 节点的 `value` 是加法表达式，左子树是标识符 `x`，右子树是乘法 `y * z`。
+
+`_expr` 使用两个显式栈。节点栈 `stack` 记录接下来要处理的节点，操作数栈 `operands` 保存已处理子树的结果。每次调用 `generate` 都从 `%t0` 和 `L0` 重新编号。
+
+1. 首次遇到二元运算时，依次压入标记为已展开的当前节点、右子节点、左子节点。栈后进先出，因此左子树先处理。
+2. 遇到标识符或整数时，把变量名或十进制字符串压入操作数栈。
+3. 再次取出已展开的节点时，右操作数位于栈顶。先弹出 `right`，再弹出 `left`，按 `left op right` 生成指令，并把新临时变量名压回操作数栈。遍历结束后，栈中唯一的操作数就是整个表达式的结果。
+
+下表按生成顺序列出 [Instruction](../src/common/instruction.py) 的四个字段和 `format()` 得到的文本。处理加法时，`left` 是变量名 `"x"`，`right` 是右子树返回的临时变量名 `"%t0"`。加法的结果 `%t1` 再交给 `write`。
+
+| `op` | `result` | `arg1` | `arg2` | `ir.txt` 中的指令 |
+| --- | --- | --- | --- | --- |
+| `*` | `%t0` | `y` | `z` | `%t0 = y * z` |
+| `+` | `%t1` | `x` | `%t0` | `%t1 = x + %t0` |
+| `write` | `None` | `%t1` | `None` | `write %t1` |
+
+`_stmt` 处理带初值的声明和赋值时，先调用 `_expr`，再追加一条赋值指令。`int x;` 没有初值，因而不生成指令。`read(x);` 生成 `read x`，`write(7);` 生成 `write 7`，两者都无需临时变量。
+
+### 控制流模板
+
+`ifFalse c goto L` 在条件 `c` 为 0 时跳到 `L`，非零时顺序执行。`_stmt` 在翻译嵌套语句前先为外层分配标签，因此标签的分配顺序和它们在指令中出现的顺序可以不同。
+
+语句栈同时保存待翻译的 AST 节点和稍后要输出的指令。以 `while` 为例，生成循环头和条件跳转后，依次压入出口标签、回跳指令、循环体。出栈时先翻译完整的循环体，然后输出回跳指令和出口标签。这样即使循环体内还有循环，也无需递归调用 `_stmt`。
+
+| 语句 | 翻译方法 |
+| --- | --- |
+| `if` | 条件为假时跳到分支末尾。条件为真时执行分支，然后到达同一位置 |
+| `if-else` | 条件为假时跳到 `else` 入口。真分支末尾用 `goto` 跳过假分支，两条路径在末尾汇合 |
+| `while` | 先放置循环头标签，再生成条件指令。条件为假时跳到出口，循环体末尾跳回循环头，重新计算条件 |
+
+以 [basic.minic](../tests/mini_c_demo/basic.minic) 为例，外层 `while` 先分配循环头 `L0` 和出口 `L1`。内层 `if-else` 再分配假分支入口 `L2` 和汇合点 `L3`。去掉开头的初始化、读入和最后的输出，循环部分生成如下指令。
 
 ```text
-if-else                      while
-<求条件得到 c>                LB:
-ifFalse c goto LE            <求条件得到 c>
-<then 分支>                   ifFalse c goto LE
-goto LEnd                    <循环体>
-LE:                          goto LB
-<else 分支>                   LE:
-LEnd:
+L0:
+%t0 = x > 0
+ifFalse %t0 goto L1
+%t1 = x > 2
+ifFalse %t1 goto L2
+%t2 = sum + x
+sum = %t2
+goto L3
+L2:
+%t3 = sum + 1
+sum = %t3
+L3:
+%t4 = x - 1
+x = %t4
+goto L0
+L1:
 ```
 
-没有 `else` 时，省略 `goto LEnd`、else 分支和 `LEnd:`，保留 `LE:`。
-循环头在条件求值之前，确保每次回跳都重新计算条件。`write` 可直接输出变量、常量或已有临时变量。若增加优化，保留未优化的 `ir.txt` 供联调。
+### 解释执行与步数
+
+解释器先扫描四元式，将每个标签映射到它后一条指令的下标。程序计数器 `pc` 指向下一条待执行的指令，跳转时从标签表读取新的 `pc`。变量表独立保存用户变量和临时变量的值，因此名为 `L0` 的用户变量不会干扰跳转。返回结果时过滤以 `%` 开头的临时变量。
+
+`basic` 读入 `5` 后，`%t0` 决定是否进入循环，`%t1` 决定本轮累加 `x` 还是 `1`。比较结果为整数 `0` 或 `1`。
+
+| 进入循环头时的 `x` | `%t0` | `%t1` | 执行路径 | `sum` 的变化 |
+| --- | --- | --- | --- | --- |
+| 5、4、3 | 1 | 1 | 累加 `x`，跳到 `L3` | 0 → 5 → 9 → 12 |
+| 2、1 | 1 | 0 | 跳到 `L2`，累加 1 | 12 → 13 → 14 |
+| 0 | 0 | 本轮未计算 | 跳到 `L1`，执行 `write sum` | 输出 14 |
+
+只统计成功执行的非标签指令。初始化和读入共 2 步，真分支的三轮每轮 10 步，假分支的两轮每轮 9 步（少执行一次 `goto L3`），最后一次判断和输出共 3 步。因此总步数为 `2 + 3 × 10 + 2 × 9 + 3 = 53`。
+
+### 输出文件与错误处理
+
+普通 AST 文件通过公共函数 `load_json` 读取。若 JSON 嵌套过深触发 `RecursionError`，IRGen 改用显式栈跟踪尚未结束的对象和数组，字段名和标量仍由标准库解码。校验时，栈中每层记录当前节点和子节点迭代器，保证按原顺序报告首个错误。若子节点指回当前路径上的祖先，校验会报告循环引用。
+
+独立运行 IRGen 时，`ir.txt` 每行保存一条未经优化的三地址指令。若增加优化，保留这份原始结果供联调。启用 `--exec` 后，`run.txt` 记录输入、输出、用户变量和步数。除零、输入不足、读取未初始化变量或执行步数超限时，`RunResult.error` 保存错误记录，运行报告保留出错前的结果并追加 `# error`。
+
+命令行入口在 `.irgen_manifest.json` 中记录本次生成的文件名和 SHA-256 校验值。重跑前先检查输入路径，再清理清单中内容未变的旧产物。若要写入的位置已有未经登记或被手动修改的文件，入口会拒绝覆盖，可用 `--out` 指定其他目录。该清单只管理 `ir.txt` 和 `run.txt`。
+
+在仓库根目录用 PowerShell 运行以下命令，可用[预置 AST](../tests/ir_test/fixtures/basic/ast.json) 单独验证上述执行过程。全流程联调见[接口契约第 8 节](interface_contract.md#独立运行)。
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m irgen run --ast tests/ir_test/fixtures/basic/ast.json --exec --stdin tests/mini_c_demo/basic.in --out output/ir-basic
+Get-Content output/ir-basic/ir.txt
+Get-Content output/ir-basic/run.txt
+python -m unittest discover -s tests/ir_test -v
+```
 
 ## 验收用例
 
