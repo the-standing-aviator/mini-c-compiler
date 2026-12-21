@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import common
 from common import serialize
 from irgen import IRError, IRGenerator, Instruction, generate
+from irgen.ast_input import decode_deep_json
 from irgen.interp import execute
 
 DEMO = ROOT / "tests/contract/fixtures/demo"
@@ -98,6 +99,66 @@ class CodegenTests(unittest.TestCase):
             "%t0 = 8 - 2", "%t1 = 3 * 4", "%t2 = %t0 + %t1", "write %t2", "write 0",
         ])
         self.assertEqual(execute(code).outputs, [18, 0])
+
+    def test_deep_left_and_right_expressions(self):
+        depth = 2000
+        left = number(1)
+        right = number(7)
+        for _ in range(depth):
+            left = binary(left, "+", number(1))
+            right = binary(number(10), "-", right)
+        code = generate(program(write(left), write(right)))
+        self.assertEqual(code[depth - 1].format(), "%t1999 = %t1998 + 1")
+        self.assertEqual(code[depth + 1].format(), "%t2000 = 10 - 7")
+        self.assertEqual(code[-2].format(), "%t3999 = 10 - %t3998")
+        self.assertEqual(execute(code).outputs, [2001, 7])
+
+    def test_deep_blocks_and_conditionals(self):
+        stmt = write(number(7))
+        for _ in range(1200):
+            stmt = node("If", condition=number(1), then_branch=stmt,
+                        else_branch=write(number(0)))
+            stmt = node("Block", statements=[stmt])
+        code = generate(program(stmt, write(number(8))))
+        self.assertEqual(code[0].format(), "ifFalse 1 goto L0")
+        self.assertEqual(code[-2].format(), "L1:")
+        result = execute(code)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.outputs, [7, 8])
+
+    def test_deep_while_labels_and_exits(self):
+        stmt = write(number(0))
+        for _ in range(1200):
+            stmt = node("While", condition=number(0), body=stmt)
+        code = generate(program(stmt, write(number(9))))
+        self.assertEqual([i.format() for i in code[-3:]], ["goto L0", "L1:", "write 9"])
+        self.assertEqual(execute(code).outputs, [9])
+
+    def test_deep_validation_preserves_first_error_and_reuse(self):
+        first = node("Read", name="x", line=7, column=4)
+        expr = binary(first, "+", node("Return", line=8, column=2))
+        for _ in range(1500):
+            expr = binary(expr, "+", number(1))
+        generator = IRGenerator()
+        with self.assertRaises(IRError) as ctx:
+            generator.generate(program(write(expr)))
+        self.assertEqual((ctx.exception.line, ctx.exception.column), (7, 4))
+        self.assertEqual(generator.generate(program(write(number(1))))[0].format(), "write 1")
+
+    def test_shared_subtree_is_valid_but_cycle_is_rejected(self):
+        expr = binary(number(3), "-", number(1))
+        tree = program(write(binary(expr, "+", expr)))
+        self.assertEqual(execute(generate(tree)).outputs, [4])
+        expr["left"] = expr
+        with self.assertRaisesRegex(IRError, "循环引用"):
+            generate(tree)
+
+    def test_iterative_json_decoder_handles_strings_and_rejects_bad_syntax(self):
+        data = {"name": '括号 []{}、引号 "、换行\n', "values": [1, None, {}, [], False]}
+        self.assertEqual(decode_deep_json(json.dumps(data, indent=2)), data)
+        for text in ('{"key" 1}', '{"key":1,}', '[1,]', '[1 2]', '{"x":[]', '{}[]', '[}'):
+            with self.subTest(text=text), self.assertRaises(json.JSONDecodeError):
+                decode_deep_json(text)
 
     def test_nested_control_flow_and_namespaces(self):
         # 外层 if 的标签先分配，内层 while 的标签先定义。

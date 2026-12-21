@@ -23,58 +23,84 @@ class IRGenerator:
         return label
 
     def _expr(self, node: dict) -> str:
-        """返回结果所在的操作数。只有二元运算才需要临时变量。"""
-        if node["kind"] == "Number":
-            return str(node["value"])
-        if node["kind"] == "Identifier":
-            return node["name"]
+        """后序遍历表达式，返回常量、变量名或临时变量名。"""
+        stack = [(node, False)]
+        operands: list[str] = []
 
-        op = node["op"]
-        if op not in BINARY_OPS:
-            raise IRError(f"不支持的二元运算符 {op!r}", node["line"], node["column"], op)
-        left = self._expr(node["left"])
-        right = self._expr(node["right"])
-        temp = f"%t{self._temps}"
-        self._temps += 1
-        self._code.append(Instruction(op, temp, left, right))
-        return temp
+        while stack:
+            current, visited = stack.pop()
+            if current["kind"] == "Number":
+                operands.append(str(current["value"]))
+                continue
+            if current["kind"] == "Identifier":
+                operands.append(current["name"])
+                continue
+
+            op = current["op"]
+            if not visited:
+                if op not in BINARY_OPS:
+                    raise IRError(f"不支持的二元运算符 {op!r}",
+                                  current["line"], current["column"], op)
+                # 后进先出：先处理左子树，再处理右子树，最后回到当前运算符。
+                stack.append((current, True))
+                stack.append((current["right"], False))
+                stack.append((current["left"], False))
+                continue
+
+            # 右操作数最后入栈，减法和除法尤其要注意取值顺序。
+            right = operands.pop()
+            left = operands.pop()
+            temp = f"%t{self._temps}"
+            self._temps += 1
+            self._code.append(Instruction(op, temp, left, right))
+            operands.append(temp)
+
+        return operands.pop()
 
     def _stmt(self, node: dict) -> None:
+        """栈里保存待翻译的语句，以及必须等子语句结束后才能追加的指令。"""
+        stack: list[dict | Instruction] = [node]
         emit = self._code.append
-        match node["kind"]:
-            case "Block":
-                for stmt in node["statements"]:
-                    self._stmt(stmt)
-            case "VarDecl" | "Assign":
-                expr = node["init"] if node["kind"] == "VarDecl" else node["value"]
-                if expr is not None:
-                    emit(Instruction("=", result=node["name"], arg1=self._expr(expr)))
-            case "Read":
-                emit(Instruction("read", result=node["name"]))
-            case "Write":
-                emit(Instruction("write", arg1=self._expr(node["value"])))
-            case "If":
-                # 外层先占用标签。没有 else 时，假分支直接跳到汇合点。
-                other = node["else_branch"]
-                false_label = self._label()
-                end = self._label() if other is not None else false_label
-                condition = self._expr(node["condition"])
-                emit(Instruction("ifFalse", arg1=condition, arg2=false_label))
-                self._stmt(node["then_branch"])
-                if other is not None:
-                    emit(Instruction("goto", arg1=end))
-                    emit(Instruction("label", arg1=false_label))
-                    self._stmt(other)
-                emit(Instruction("label", arg1=end))
-            case "While":
-                head, end = self._label(), self._label()
-                # 回跳要重新计算条件，循环头必须位于条件表达式之前。
-                emit(Instruction("label", arg1=head))
-                condition = self._expr(node["condition"])
-                emit(Instruction("ifFalse", arg1=condition, arg2=end))
-                self._stmt(node["body"])
-                emit(Instruction("goto", arg1=head))
-                emit(Instruction("label", arg1=end))
+        while stack:
+            current = stack.pop()
+            if isinstance(current, Instruction):
+                emit(current)
+                continue
+
+            match current["kind"]:
+                case "Block":
+                    stack.extend(reversed(current["statements"]))
+                case "VarDecl" | "Assign":
+                    expr = current["init"] if current["kind"] == "VarDecl" else current["value"]
+                    if expr is not None:
+                        emit(Instruction("=", result=current["name"], arg1=self._expr(expr)))
+                case "Read":
+                    emit(Instruction("read", result=current["name"]))
+                case "Write":
+                    emit(Instruction("write", arg1=self._expr(current["value"])))
+                case "If":
+                    other = current["else_branch"]
+                    false_label = self._label()
+                    end = self._label() if other is not None else false_label
+                    condition = self._expr(current["condition"])
+                    emit(Instruction("ifFalse", arg1=condition, arg2=false_label))
+
+                    # 倒序压栈，让真分支最先处理，汇合标签最后输出。
+                    stack.append(Instruction("label", arg1=end))
+                    if other is not None:
+                        stack.append(other)
+                        stack.append(Instruction("label", arg1=false_label))
+                        stack.append(Instruction("goto", arg1=end))
+                    stack.append(current["then_branch"])
+                case "While":
+                    head, end = self._label(), self._label()
+                    # 回跳到条件计算之前，每次迭代都会重新求值。
+                    emit(Instruction("label", arg1=head))
+                    condition = self._expr(current["condition"])
+                    emit(Instruction("ifFalse", arg1=condition, arg2=end))
+                    stack.append(Instruction("label", arg1=end))
+                    stack.append(Instruction("goto", arg1=head))
+                    stack.append(current["body"])
 
 
 def generate(ast: dict | ProgramLike) -> list[Instruction]:
