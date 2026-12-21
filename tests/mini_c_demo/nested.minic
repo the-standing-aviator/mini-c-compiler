@@ -1,0 +1,11 @@
+int x = 0;
+
+while (x < 3) {
+    if (x > 0)
+        if (x == 1)
+            write(11);
+        else
+            write(22);
+
+    x = x + 1;
+}

@@ -1,6 +1,8 @@
 """按契约 §5 校验 AST JSON。只读访问，不需要 Parser 的实现。"""
 
+import json
 import re
+from collections.abc import Iterator
 from typing import Protocol
 
 from common.errors import IRError
@@ -31,9 +33,8 @@ _FIELDS = {
 }
 
 
-def _validate(node: object, allowed: set[str]) -> dict:
-    if not isinstance(node, dict):
-        raise InvalidAST("AST 节点必须是对象")
+def _children(node: dict, allowed: set[str]) -> Iterator[tuple[object, set[str]]]:
+    """校验当前节点，按原字段顺序逐个给出子节点及其允许的类型。"""
     line, column = node.get("line"), node.get("column")
     if any(type(n) is not int or n < 1 for n in (line, column)):
         raise InvalidAST("AST 行列号必须是正整数")
@@ -52,7 +53,7 @@ def _validate(node: object, allowed: set[str]) -> dict:
             if not isinstance(value, list):
                 raise InvalidAST(f"{kind}.statements 必须是数组", line, column)
             for child in value:
-                _validate(child, _STATEMENTS)
+                yield child, _STATEMENTS
         elif key == "name":
             if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", value):
                 raise InvalidAST(f"{kind}.name 不是合法标识符", line, column)
@@ -65,9 +66,33 @@ def _validate(node: object, allowed: set[str]) -> dict:
         elif key in ("init", "else_branch") and value is None:
             continue
         elif key in ("body", "then_branch", "else_branch"):
-            _validate(value, _STATEMENTS)
+            yield value, _STATEMENTS
         else:
-            _validate(value, _EXPRESSIONS)
+            yield value, _EXPRESSIONS
+
+
+def _validate(node: object, allowed: set[str]) -> dict:
+    if not isinstance(node, dict):
+        raise InvalidAST("AST 节点必须是对象")
+
+    # 栈顶记录当前节点及其子节点迭代器，处理完子树后从原位置继续。
+    stack = [(node, _children(node, allowed))]
+    active = {id(node)}
+    while stack:
+        parent, children = stack[-1]
+        item = next(children, None)
+        if item is None:
+            stack.pop()
+            active.remove(id(parent))
+            continue
+
+        child, expected = item
+        if not isinstance(child, dict):
+            raise InvalidAST("AST 节点必须是对象")
+        if id(child) in active:
+            raise InvalidAST("AST 包含循环引用", parent["line"], parent["column"])
+        active.add(id(child))
+        stack.append((child, _children(child, expected)))
     return node
 
 
@@ -75,3 +100,62 @@ def as_program(ast: dict | ProgramLike) -> dict:
     """校验 AST 字典或共享 Program 对象，供代码生成器按统一的字段读取。"""
     convert = getattr(ast, "to_dict", None)
     return _validate(convert() if callable(convert) else ast, {"Program"})
+
+
+def decode_deep_json(text: str) -> object:
+    """标准库解码器超出递归深度时，用栈处理容器，标量仍交给标准库。"""
+    decoder = json.JSONDecoder()
+    pos = 0
+
+    def skip_space() -> None:
+        nonlocal pos
+        while pos < len(text) and text[pos] in " \t\r\n":
+            pos += 1
+
+    def take(symbol: str) -> bool:
+        nonlocal pos
+        skip_space()
+        if not text.startswith(symbol, pos):
+            return False
+        pos += 1
+        return True
+
+    def read_value():
+        nonlocal pos
+        if take("{"):
+            return {}
+        if take("["):
+            return []
+        value, pos = decoder.raw_decode(text, pos)
+        return value
+
+    root = read_value()
+    stack = [root] if isinstance(root, (dict, list)) else []
+    while stack:
+        parent = stack[-1]
+        is_object = isinstance(parent, dict)
+        if take("}" if is_object else "]"):
+            stack.pop()
+            continue
+        if parent and not take(","):
+            raise json.JSONDecodeError("缺少逗号", text, pos)
+
+        if is_object:
+            skip_space()
+            if not text.startswith('"', pos):
+                raise json.JSONDecodeError("需要字段名", text, pos)
+            key, pos = decoder.raw_decode(text, pos)
+            if not take(":"):
+                raise json.JSONDecodeError("缺少冒号", text, pos)
+            child = read_value()
+            parent[key] = child
+        else:
+            child = read_value()
+            parent.append(child)
+        if isinstance(child, (dict, list)):
+            stack.append(child)
+
+    skip_space()
+    if pos != len(text):
+        raise json.JSONDecodeError("根节点后有多余内容", text, pos)
+    return root
