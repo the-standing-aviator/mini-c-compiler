@@ -1,5 +1,51 @@
-# Mini-C 文法规则（BNF）
+# Mini-C 文法规则（按任务书附录顺序，37 条产生式）
 #
-# 格式：<非终结符> ::= <产生式>
+# 格式：
+#   - 每行一条产生式，箭头 -> 与 ::= 等价；
+#   - 空产生式写作 ε、epsilon 或留空；
+#   - # 开始行尾注释；
+#   - 可用 `%start 非终结符` 指定开始符号，默认取第一条产生式左部；
+#   - 终结符可写 Token 类型名（IDENT、NUMBER ...）或固定词素（int、; ...）；
+#   - EOF 由生成器映射为分析表中的 $，无需写入文法。
 #
-# TODO: 待补充具体文法
+# 编号由出现顺序决定，从 1 开始。
+
+%start S
+
+S -> Program
+Program -> StatementList
+StatementList -> Statement StatementList
+StatementList -> ε
+Statement -> VarDecl
+Statement -> AssignStmt
+Statement -> IfStmt
+Statement -> WhileStmt
+Statement -> ReadStmt
+Statement -> WriteStmt
+Statement -> CompoundStmt
+VarDecl -> int IDENT ;
+VarDecl -> int IDENT = Expr ;
+AssignStmt -> IDENT = Expr ;
+CompoundStmt -> { StatementList }
+IfStmt -> if ( Expr ) Statement
+IfStmt -> if ( Expr ) Statement else Statement
+WhileStmt -> while ( Expr ) Statement
+ReadStmt -> read ( IDENT ) ;
+WriteStmt -> write ( Expr ) ;
+Expr -> RelExpr
+RelExpr -> AddExpr < AddExpr
+RelExpr -> AddExpr > AddExpr
+RelExpr -> AddExpr == AddExpr
+RelExpr -> AddExpr != AddExpr
+RelExpr -> AddExpr <= AddExpr
+RelExpr -> AddExpr >= AddExpr
+RelExpr -> AddExpr
+AddExpr -> AddExpr + Term
+AddExpr -> AddExpr - Term
+AddExpr -> Term
+Term -> Term * Factor
+Term -> Term / Factor
+Term -> Factor
+Factor -> IDENT
+Factor -> NUMBER
+Factor -> ( Expr )
