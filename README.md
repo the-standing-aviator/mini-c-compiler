@@ -4,7 +4,7 @@
 
 项目以词法规则（正规文法）和语法规则（上下文无关文法）为输入，构造词法分析器与语法分析器；源代码依次经过 **词法分析 → 语法分析 → 中间代码生成**，最终输出 Token 流、抽象语法树（AST）和中间代码（IR）。
 
-> **当前进度**　编译入口仍是骨架，规则文件与三个编译阶段待实现。可先阅读 [v0.3 接口契约评审稿](docs/interface_contract.md)，使用 [demo 的预期产物](tests/contract/fixtures/demo/) 独立开发各阶段。
+> **当前进度**　词法分析、语法分析、中间代码生成及一键入口已实现，可按 [v0.3 接口契约](docs/interface_contract.md) 运行与联调。
 
 ## 项目目标
 
@@ -58,9 +58,7 @@ mini-c-compiler/
 python run_all.py
 ```
 
-目前该命令只初始化路径和输出目录，并提示“尚未实现任何编译阶段”。
-
-按目标接口，无参数运行将编译 [basic.minic](tests/mini_c_demo/basic.minic)，在 `output/basic/` 生成 `tokens.json`、`ast.json`、`ast.dot` 和 `ir.txt`。解释器完成后，`python run_all.py --exec` 将读取 [basic.in](tests/mini_c_demo/basic.in) 中的 5，预期输出 [14](tests/mini_c_demo/basic.out)。
+无参数运行会编译 [basic.minic](tests/mini_c_demo/basic.minic)，在 `output/basic/` 生成 `tokens.json`、`ast.json`、`ast.dot` 和 `ir.txt`。`python run_all.py --exec` 会读取 [basic.in](tests/mini_c_demo/basic.in) 中的 5，生成 `run.txt`，其执行结果对应 [basic.out](tests/mini_c_demo/basic.out)。也可以用 `--stage lexer|parser|irgen` 控制执行到哪一阶段，用 `--out DIR` 指定输出目录，用 `--stdin FILE` 覆盖执行输入。
 
 各阶段可先用下面的固定数据联调。请将实际结果写入 `output/`，保留测试目录中的预期文件。
 
