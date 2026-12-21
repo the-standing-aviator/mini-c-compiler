@@ -4,7 +4,7 @@ import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .model import BINARY_OPS, ErrorRecord, Instruction
+from .model import BINARY_OPS, ErrorRecord, Instruction, RuntimeIRError
 
 
 @dataclass
@@ -13,10 +13,6 @@ class RunResult:
     variables: dict[str, int]
     steps: int
     error: ErrorRecord | None
-
-
-class _RuntimeFault(Exception):
-    pass
 
 
 _OPERATIONS = {
@@ -29,7 +25,7 @@ _OPERATIONS = {
 def _binary(op: str, left: int, right: int) -> int:
     if op == "/":
         if right == 0:
-            raise _RuntimeFault("除数为 0")
+            raise RuntimeIRError("除数为 0")
         # 负数 // 会向下取整。先除绝对值再恢复符号，避免大整数经过浮点数。
         quotient = abs(left) // abs(right)
         return -quotient if (left < 0) != (right < 0) else quotient
@@ -52,12 +48,12 @@ def execute(
         if name.isdecimal():
             return int(name)
         if name not in values:
-            raise _RuntimeFault(f"变量 {name} 未初始化")
+            raise RuntimeIRError(f"变量 {name} 未初始化")
         return values[name]
 
     def target(label: str) -> int:
         if label not in labels:
-            raise _RuntimeFault(f"未定义的标签 {label}")
+            raise RuntimeIRError(f"未定义的标签 {label}")
         return labels[label]
 
     error = None
@@ -66,7 +62,7 @@ def execute(
         for index, inst in enumerate(code):
             if inst.op == "label":
                 if not inst.arg1 or inst.arg1 in labels:
-                    raise _RuntimeFault(f"无效或重复的标签 {inst.arg1!r}")
+                    raise RuntimeIRError(f"无效或重复的标签 {inst.arg1!r}")
                 labels[inst.arg1] = index + 1
 
         while pc < len(code):
@@ -75,7 +71,7 @@ def execute(
             if inst.op == "label":
                 continue
             if steps >= max_steps:
-                raise _RuntimeFault("执行步数超限")
+                raise RuntimeIRError("执行步数超限")
 
             match inst:
                 case Instruction("=", str(dest), str(src), None):
@@ -84,7 +80,7 @@ def execute(
                     try:
                         values[dest] = next(inputs)
                     except StopIteration:
-                        raise _RuntimeFault("输入数据不足") from None
+                        raise RuntimeIRError("输入数据不足") from None
                 case Instruction("write", None, str(src), None):
                     outputs.append(operand(src))
                 case Instruction("goto", None, str(label), None):
@@ -95,10 +91,10 @@ def execute(
                 case Instruction(op, str(dest), str(left), str(right)) if op in BINARY_OPS:
                     values[dest] = _binary(op, operand(left), operand(right))
                 case _:
-                    raise _RuntimeFault(f"无效的指令 {inst!r}")
+                    raise RuntimeIRError(f"无效的指令 {inst!r}")
             steps += 1
-    except _RuntimeFault as exc:
-        error = ErrorRecord("runtime", str(exc))
+    except RuntimeIRError as exc:
+        error = exc.record
 
     variables = {k: v for k, v in values.items() if not k.startswith("%")}
     return RunResult(outputs, variables, steps, error)

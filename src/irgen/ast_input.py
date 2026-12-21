@@ -72,6 +72,6 @@ def _validate(node: object, allowed: set[str]) -> dict:
 
 
 def as_program(ast: dict | ProgramLike) -> dict:
-    """目前直接接收 JSON 字典，后续也可传入实现了 to_dict 的 Program。"""
+    """校验 AST 字典或共享 Program 对象，供代码生成器按统一的字段读取。"""
     convert = getattr(ast, "to_dict", None)
     return _validate(convert() if callable(convert) else ast, {"Program"})

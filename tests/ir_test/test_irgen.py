@@ -9,6 +9,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+import common
+from common import serialize
 from irgen import IRError, IRGenerator, Instruction, generate
 from irgen.interp import execute
 
@@ -46,6 +48,24 @@ def write(expr):
 
 
 class CodegenTests(unittest.TestCase):
+    def test_shared_program_produces_shared_instructions(self):
+        ast = serialize.read_ast(DEMO / "ast.json")
+        code = generate(ast)
+        self.assertEqual(code, generate(ast.to_dict()))
+        self.assertEqual(code[0], common.Instruction("=", result="x", arg1="1"))
+        self.assertIs(Instruction, common.Instruction)
+
+    def test_generation_errors_are_shared_compiler_errors(self):
+        bad_op = binary(number(1), "^", number(2))
+        for ast in (number(1), program(write(bad_op))):
+            with self.subTest(ast=ast):
+                with self.assertRaises(common.CompilerError) as ctx:
+                    generate(ast)
+                self.assertIsInstance(ctx.exception, common.IRError)
+                self.assertIsInstance(ctx.exception.record, common.ErrorRecord)
+                self.assertEqual(ctx.exception.stage, "irgen")
+        self.assertIs(IRError, common.IRError)
+
     def test_program_object_uses_contract_serialization(self):
         class Program:
             def to_dict(self):
@@ -145,6 +165,11 @@ class CodegenTests(unittest.TestCase):
 
 
 class InterpreterTests(unittest.TestCase):
+    def test_execute_shared_instructions(self):
+        result = execute([common.Instruction("write", arg1="7")])
+        self.assertIsNone(result.error)
+        self.assertEqual((result.outputs, result.steps), ([7], 1))
+
     def test_basic_sample(self):
         code = generate(read_ast(BASIC))
         inputs = (EXAMPLES / "basic.in").read_text().splitlines()
@@ -189,6 +214,7 @@ class InterpreterTests(unittest.TestCase):
                                         write(identifier("x")), last))
                 result = execute(code)
                 self.assertEqual((result.steps, result.outputs, result.variables), (2, [7], {"x": 7}))
+                self.assertIsInstance(result.error, common.ErrorRecord)
                 self.assertEqual(result.error.format(), f"运行时错误 [-:-]：{message}")
 
     def test_invalid_jump(self):

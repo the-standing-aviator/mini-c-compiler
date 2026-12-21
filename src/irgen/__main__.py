@@ -1,10 +1,11 @@
 """从 AST JSON 生成 ir.txt，并按需解释执行。"""
 
 import argparse
-import json
 from pathlib import Path
 import re
 import sys
+
+from common.serialize import load_json, write_instructions, write_text
 
 from .ast_input import InvalidAST
 from .codegen import generate
@@ -62,17 +63,16 @@ def _run(args: argparse.Namespace) -> int:
         elif args.execute:
             raise ValueError(f"请另选输出目录，已有同名文件 {run_file}")
 
-    ast = json.loads(args.ast.read_text(encoding="utf-8"))
+    # 由 generate 区分结构错误和非法运算符，后者需要报告节点位置并退出 1。
+    ast = load_json(args.ast)
     inputs = _read_inputs(args.stdin)
     code = generate(ast)
-    out.mkdir(parents=True, exist_ok=True)
-    text = "".join(inst.format() + "\n" for inst in code)
-    ir_file.write_text(text, encoding="utf-8", newline="\n")
+    write_instructions(code, ir_file)
     if not args.execute:
         return 0
 
     result = execute(code, inputs)
-    run_file.write_text(_report(inputs, result), encoding="utf-8", newline="\n")
+    write_text(_report(inputs, result), run_file)
     if result.error:
         print(result.error.format(), file=sys.stderr)
         return 1
