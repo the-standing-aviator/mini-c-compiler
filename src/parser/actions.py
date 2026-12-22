@@ -277,11 +277,16 @@ def _identifier(children: list[Any], ctx: ActionContext) -> Identifier:
 @action(36)
 def _number(children: list[Any], ctx: ActionContext) -> Number:
     token: Token = children[0]
+    literal = token.value or ""
     try:
-        value = int(token.value or "", 10)
+        value = int(literal, 10)
     except (TypeError, ValueError) as exc:
+        if isinstance(literal, str) and literal.isascii() and literal.isdecimal():
+            message = f"整数字面量过长（{len(literal)} 位），无法转换为十进制整数"
+        else:
+            message = f"整数字面量 {token.value!r} 无法转换为十进制整数"
         raise ParseError(
-            f"整数字面量 {token.value!r} 无法转换为十进制整数",
+            message,
             line=token.line,
             column=token.column,
             lexeme=token.value,
@@ -325,6 +330,8 @@ def validate_grammar(grammar: Grammar) -> None:
     产生式。若产生式顺序或内容发生变化，应在构造阶段明确拒绝，不能静默
     套用错误动作生成 AST。
     """
+    if grammar.start != "S":
+        raise ParseError(f"Mini-C 语义动作要求开始符号为 S，实际为 {grammar.start}")
     actual = [(production.lhs, production.rhs) for production in grammar.productions]
     if len(actual) != len(EXPECTED_PRODUCTIONS):
         raise ParseError(

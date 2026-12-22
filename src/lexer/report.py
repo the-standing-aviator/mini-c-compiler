@@ -5,41 +5,16 @@
 
 from __future__ import annotations
 
-import json
-import os
 from pathlib import Path
 from typing import Iterable
+
+from common.outputs import REPORTS, ManagedOutputs
+from common.serialize import dump_json, write_text
 
 from .dfa import DFA
 from .regex import OTHER
 
 MAX_CODE_POINT = 0x10FFFF
-
-
-def _same_file(first: Path, second: Path) -> bool:
-    """判断两个路径是否指向同一个实际文件（含符号链接/硬链接）。"""
-    try:
-        return os.path.samefile(first, second)
-    except OSError:
-        try:
-            return first.resolve() == second.resolve()
-        except OSError:
-            return False
-
-
-def ensure_outputs_not_inputs(
-    outputs: Iterable[str | Path],
-    protected_paths: Iterable[str | Path],
-) -> None:
-    """确认输出路径不会覆盖任何受保护的输入路径，否则抛出 ValueError。"""
-    protected = [Path(path) for path in protected_paths]
-    for output in outputs:
-        output_path = Path(output)
-        for source in protected:
-            if _same_file(output_path, source):
-                raise ValueError(
-                    f"输出文件与输入文件相同，拒绝覆盖：{output_path}（输入：{source}）"
-                )
 
 
 def _merge_ranges(ranges: list[list[int]]) -> list[list[int]]:
@@ -155,54 +130,28 @@ def write_generator_report(
     out_dir: str | Path,
     protected_paths: Iterable[str | Path] = (),
 ) -> dict[str, Path]:
-    """写入 docs/design.md 要求的全部词法生成器报告文件。
-
-    Args:
-        lexer: Lexer 实例。
-        out_dir: 输出目录。
-        protected_paths: 不允许被覆盖的输入文件（如规则文件）。
-
-    Raises:
-        ValueError: 某个报告文件会覆盖受保护的输入文件。
-    """
+    """在临时目录生成全部词法报告，保护规则文件及用户已有文件。"""
     out = Path(out_dir)
-
-    files = {
+    outputs = ManagedOutputs(out, "run_all_lexer")
+    protected = [Path(path) for path in protected_paths]
+    rules_path = getattr(lexer, "rules_path", None)
+    if rules_path is not None:
+        protected.append(Path(rules_path))
+    outputs.prepare(REPORTS["lexer"], protected)
+    with outputs.stage() as stage:
+        write_text(lexer.to_nfa_dot(), stage / "lex_nfa.dot")
+        for dfa, minimized, name in (
+            (lexer.dfa, False, "lex_dfa_raw.json"),
+            (lexer.minimized_dfa, True, "lex_dfa.json"),
+        ):
+            data = dfa_to_dict(dfa, minimized=minimized, base_alphabet=lexer.alphabet)
+            dump_json(data, stage / name)
+        write_text(lexer.to_minimized_dfa_dot("DFA"), stage / "lex_dfa.dot")
+        write_text(generator_report_text(lexer), stage / "lex_report.txt")
+    return {
         "nfa_dot": out / "lex_nfa.dot",
         "dfa_raw_json": out / "lex_dfa_raw.json",
         "dfa_json": out / "lex_dfa.json",
         "dfa_dot": out / "lex_dfa.dot",
         "report": out / "lex_report.txt",
     }
-
-    protected = list(protected_paths)
-    rules_path = getattr(lexer, "rules_path", None)
-    if rules_path is not None:
-        protected.append(rules_path)
-    ensure_outputs_not_inputs(files.values(), protected)
-    out.mkdir(parents=True, exist_ok=True)
-
-    files["nfa_dot"].write_text(lexer.to_nfa_dot(), encoding="utf-8")
-    raw_json = dfa_to_dict(
-        lexer.dfa,
-        minimized=False,
-        base_alphabet=lexer.alphabet,
-    )
-    files["dfa_raw_json"].write_text(
-        json.dumps(raw_json, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    minimized_json = dfa_to_dict(
-        lexer.minimized_dfa,
-        minimized=True,
-        base_alphabet=lexer.alphabet,
-    )
-    files["dfa_json"].write_text(
-        json.dumps(minimized_json, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    files["dfa_dot"].write_text(
-        lexer.to_minimized_dfa_dot("DFA"), encoding="utf-8"
-    )
-    files["report"].write_text(generator_report_text(lexer), encoding="utf-8")
-    return files

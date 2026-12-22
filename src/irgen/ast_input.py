@@ -1,11 +1,10 @@
 """按契约 §5 校验 AST JSON。只读访问，不需要 Parser 的实现。"""
 
-import json
-import re
 from collections.abc import Iterator
 from typing import Protocol
 
 from common.errors import IRError
+from common.token import is_identifier
 
 
 class ProgramLike(Protocol):
@@ -39,7 +38,9 @@ def _children(node: dict, allowed: set[str]) -> Iterator[tuple[object, set[str]]
     if any(type(n) is not int or n < 1 for n in (line, column)):
         raise InvalidAST("AST 行列号必须是正整数")
     kind = node.get("kind")
-    if not isinstance(kind, str) or kind not in allowed:
+    if not isinstance(kind, str):
+        raise InvalidAST("AST kind 必须是字符串", line, column)
+    if kind not in allowed:
         raise InvalidAST(f"此处不允许节点 {kind!r}，期望 {sorted(allowed)}", line, column)
     fields = _FIELDS[kind]
     diff = (fields | {"kind", "line", "column"}) ^ node.keys()
@@ -55,7 +56,7 @@ def _children(node: dict, allowed: set[str]) -> Iterator[tuple[object, set[str]]
             for child in value:
                 yield child, _STATEMENTS
         elif key == "name":
-            if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", value):
+            if not is_identifier(value):
                 raise InvalidAST(f"{kind}.name 不是合法标识符", line, column)
         elif key == "op":
             if not isinstance(value, str):
@@ -100,62 +101,3 @@ def as_program(ast: dict | ProgramLike) -> dict:
     """校验 AST 字典或共享 Program 对象，供代码生成器按统一的字段读取。"""
     convert = getattr(ast, "to_dict", None)
     return _validate(convert() if callable(convert) else ast, {"Program"})
-
-
-def decode_deep_json(text: str) -> object:
-    """标准库解码器超出递归深度时，用栈处理容器，标量仍交给标准库。"""
-    decoder = json.JSONDecoder()
-    pos = 0
-
-    def skip_space() -> None:
-        nonlocal pos
-        while pos < len(text) and text[pos] in " \t\r\n":
-            pos += 1
-
-    def take(symbol: str) -> bool:
-        nonlocal pos
-        skip_space()
-        if not text.startswith(symbol, pos):
-            return False
-        pos += 1
-        return True
-
-    def read_value():
-        nonlocal pos
-        if take("{"):
-            return {}
-        if take("["):
-            return []
-        value, pos = decoder.raw_decode(text, pos)
-        return value
-
-    root = read_value()
-    stack = [root] if isinstance(root, (dict, list)) else []
-    while stack:
-        parent = stack[-1]
-        is_object = isinstance(parent, dict)
-        if take("}" if is_object else "]"):
-            stack.pop()
-            continue
-        if parent and not take(","):
-            raise json.JSONDecodeError("缺少逗号", text, pos)
-
-        if is_object:
-            skip_space()
-            if not text.startswith('"', pos):
-                raise json.JSONDecodeError("需要字段名", text, pos)
-            key, pos = decoder.raw_decode(text, pos)
-            if not take(":"):
-                raise json.JSONDecodeError("缺少冒号", text, pos)
-            child = read_value()
-            parent[key] = child
-        else:
-            child = read_value()
-            parent.append(child)
-        if isinstance(child, (dict, list)):
-            stack.append(child)
-
-    skip_space()
-    if pos != len(text):
-        raise json.JSONDecodeError("根节点后有多余内容", text, pos)
-    return root

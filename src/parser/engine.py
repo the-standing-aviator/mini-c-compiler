@@ -127,7 +127,7 @@ class ParserEngine:
         ]
         if not eof_positions:
             raise ParseError(
-                "Token 流缺少 EOF",
+                "Token 流缺少 EOF，期望在末尾提供一个 EOF",
                 line=None,
                 column=None,
                 lexeme=None,
@@ -138,7 +138,7 @@ class ParserEngine:
         token = stream[first_eof]
         if any(item.type != EOF_TYPE for item in stream[first_eof + 1 :]):
             raise ParseError(
-                "EOF 提前出现：其后仍有 Token",
+                "EOF 提前出现，期望 EOF 后结束 Token 流",
                 line=token.line,
                 column=token.column,
                 lexeme=None,
@@ -147,7 +147,7 @@ class ParserEngine:
         if len(eof_positions) > 1:
             extra = stream[eof_positions[1]]
             raise ParseError(
-                "Token 流中存在多余的 EOF",
+                "Token 流中存在多余的 EOF，期望只有一个 EOF",
                 line=extra.line,
                 column=extra.column,
                 lexeme=None,

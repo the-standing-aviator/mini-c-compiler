@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Final
 
 # ---------------------------------------------------------------------------
@@ -166,7 +167,17 @@ class Token:
         return f"{self.type}({self.value!r})@{self.line}:{self.column}"
 
 
+def is_identifier(value: object) -> bool:
+    """Mini-C 标识符只允许 ASCII 字母、数字和下划线，且不能是关键字。"""
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", value) is not None
+        and value not in KEYWORDS
+    )
+
+
 __all__ = [
+    "is_identifier",
     "KW_INT",
     "KW_IF",
     "KW_ELSE",

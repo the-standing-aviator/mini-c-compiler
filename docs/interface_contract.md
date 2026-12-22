@@ -1,8 +1,8 @@
 # Mini-C 编译器阶段接口契约
 
-> v0.3 评审稿 · 2026-12-18 · 适用于 Python 3.10+
+> v0.3 评审稿 · 2026-12-22 修订 · 适用于 Python 3.10+
 >
-> 依据《编译原理-期末项目(2026)》附录的词法表与产生式 (1)–(37)。本文描述目标接口，当前实现进度见 [README](../README.md)。
+> 依据《编译原理-期末项目(2026)》附录的词法表与产生式 (1)–(37)。本文规定阶段接口与验收行为，运行示例见 [README](../README.md)。
 
 ## 1. 范围与调用顺序
 
@@ -31,7 +31,7 @@ code = generate(program)
 | 项目 | 约定 |
 | --- | --- |
 | 环境 | 核心使用 Python 标准库。生成 `ast.dot` 必须成功，渲染 PNG 可选，缺少 Graphviz 不影响编译 |
-| 编码 | 文本显式使用 UTF-8。JSON 使用 `ensure_ascii=False, indent=2`，对象键序不限，数组顺序有意义 |
+| 编码 | 文本显式使用 UTF-8。输出文件使用 LF 换行。JSON 使用 `ensure_ascii=False, indent=2`，对象键序不限，数组顺序有意义 |
 | 位置 | 行列从 1 开始，取词素首字符。Tab 算 1 列，`\n`、`\r\n`、`\r` 各算一次换行。无位置时行列同时为 `None` |
 | 文件交换 | 独立运行的 Parser 只接收 Token JSON 和文法，IRGen 只接收 AST JSON。二者均不得重新读取源程序 |
 | 错误 | 首错即停。诊断写 `stderr`，产物写文件。成功返回 0，编译或运行时错误返回 1，参数、I/O、编码、JSON 格式或结构错误返回 2 |
@@ -71,7 +71,7 @@ KEYWORDS: dict[str, str]                # 六个关键字的词素 → KW_* 类�
 ### 3.2 AST
 
 `common.ast` 导出 `ASTNode`、§5 中的 11 个具体节点类及 `walk(node)`。
-所有节点均用关键字参数构造，必传 `line`、`column` 和该类的全部语义字段。可空字段显式传 `None`。
+所有节点仅接受关键字参数，必传 `line`、`column` 和该类的全部语义字段。可空字段显式传 `None`。
 `kind` 是自动给出的类名字符串，调用者不能传入。
 
 ```python
@@ -86,8 +86,8 @@ assert ASTNode.from_dict(program.to_dict()).to_dict() == program.to_dict()
 assert [node.kind for node in walk(program)] == ["Program", "VarDecl", "Number"]
 ```
 
-`ast.json` 直接存放根节点对象。`to_dict()` 递归输出 `kind`、`line`、`column` 和全部语义字段，空值写 `null`。
-`ASTNode.from_dict(d)` 恢复具体子类，遇到未知类型、字段缺失或类型不符抛 `ValueError`。
+`ast.json` 直接存放根节点对象。`to_dict()` 使用显式栈构造嵌套字典，每个节点输出 `kind`、`line`、`column` 和全部语义字段，空值写 `null`。
+`ASTNode.from_dict(d)` 恢复具体子类，遇到未知节点、缺失或多余字段、非法字段值、子节点类型不符或循环引用时抛 `ValueError`。行列为正整数，`name` 必须符合 §4 的标识符规则且不能是关键字，`Number.value` 必须为非负整数。布尔值不能代替整数。
 `walk` 按 §5 的字段顺序前序遍历，列表按源码顺序访问，跳过空子节点。
 
 ### 3.3 四元式
@@ -157,9 +157,10 @@ def read_tokens(path: str | Path) -> list[Token]: ...
 def read_ast(path: str | Path) -> Program: ...
 ```
 
+`load_json` 优先使用标准库解码，嵌套过深时改用显式栈读取对象和数组。`read_tokens`、`read_ast` 和独立 IRGen 共用此逻辑。
 `read_tokens` 负责对象字段、类型与词素校验，EOF 的数量和位置由 `parse` 校验。
 `read_ast` 调用 `ASTNode.from_dict` 并检查根为 `Program`。
-DOT 每个节点出现一次，按前序分配编号，标签包含节点类型及对应的名称、数字或运算符。同一输入重复生成的 DOT 文本一致。
+DOT 每个节点出现一次，按前序分配编号，标签包含节点类型及对应的名称、数字或运算符。节点类型和详情之间使用一个 DOT 换行转义 `\n`。同一输入重复生成的 DOT 文本一致。
 
 ## 4. 词法分析
 
@@ -182,6 +183,7 @@ class Lexer:
 | 分隔符 | `SEMI` / `COMMA` / `LPAREN` / `RPAREN` / `LBRACE` / `RBRACE` | `;` `,` `(` `)` `{` `}` |
 | 结束符 | `EOF` | 无（`value` 为 `null`） |
 
+- 优先级只允许非负十进制数字串 `[0-9]+`，省略时为 0。扫描器在每次开始匹配前跳过空白，模式内部的空格仍可参与匹配。
 - 规则文件覆盖除 `EOF` 外全部 25 种类型。关键字区分大小写。最长匹配优先，同长度取较高优先级。`int` 是 `KW_INT`，`intx` 是 `IDENT`。
 - 构造阶段拒绝可匹配空串的规则、非法模式和最高优先级并列的不同类型，抛 `LexError` 并指出规则行。规则格式见 [设计说明](design.md)。
 - 跳过空格、Tab 和换行。Mini-C 不支持注释，`/` 作为除号处理。逗号必须生成 `COMMA`，当前文法在语法阶段拒绝它。
@@ -199,7 +201,9 @@ class Parser:
 ```
 
 - 文法中的 `IDENT`、`NUMBER` 按 Token 类型匹配，固定终结符按词素匹配。`EOF` 映射到分析表中的 `$`，不生成 AST 节点。
-- 缺少 EOF、提前出现 EOF、存在多余 EOF 或语法错误时抛 `ParseError`。记录首个错误 Token 的位置、类型和词素以及期望的终结符。缺失 EOF 时若无法确定位置，行列均为空。
+- `build_parser` 和 `python -m parser gen/run` 使用 Mini-C 语义动作，要求开始符号为 `S`，37 条产生式的内容与顺序必须匹配任务书。构造阶段发现不兼容即抛 `ParseError`。
+- `parse` 先检查 Token 流末尾是否恰有一个 EOF，再查分析表。缺失 EOF 时行列为空，提前结束定位到第一个提前出现的 EOF，连续重复定位到第二个 EOF。这些诊断说明流的完整性要求。
+- 查表失败时抛 `ParseError`，记录首个错误 Token 的位置、类型、词素及当前状态期望的终结符。
 - 空程序合法。乘除优先于加减，算术运算左结合，禁止连续比较和一元负号。`else` 结合最近的未匹配 `if`。
 - 构造时仅允许任务书文法中产生式 (16) 遇到 `else` 的移进/归约冲突，优先移进并记录。其他冲突报告后抛 `ParseError`，列出涉及的产生式编号。
 
@@ -220,7 +224,7 @@ class Parser:
 | `Identifier` | `name: str` | 标识符 |
 | `Number` | `value: int` | 数字词素 |
 
-`BinaryOp.op` 保存运算符词素。`007` 在 Token 中保留原文，在 AST 中为整数 `7`。
+`BinaryOp.op` 保存运算符词素。`007` 在 Token 中保留原文，在 AST 中为整数 `7`。十进制转换受运行环境的 Python 整数转换位数限制。超过限制的数字仍可生成 `NUMBER`，归约时报告带位置的 `ParseError`，退出 1。
 括号直接返回内部节点并保留其位置。`StatementList` 折叠为列表，其他中间非终结符不建节点。
 详见 [产生式与 AST 的对应关系](design.md#归约动作)。
 
@@ -228,14 +232,18 @@ class Parser:
 
 ```python
 # irgen
-class IRGenerator:
-    def generate(self, ast: Program) -> list[Instruction]: ...
+class ProgramLike(Protocol):
+    def to_dict(self) -> dict: ...
 
-def generate(ast: Program) -> list[Instruction]: ...
+class IRGenerator:
+    def generate(self, ast: dict | ProgramLike) -> list[Instruction]: ...
+
+def generate(ast: dict | ProgramLike) -> list[Instruction]: ...
 ```
 
+输入可以是 `Program` 实例、符合 §5 的根节点字典，或提供 `to_dict()` 并返回该字典的对象。
 两个入口生成相同的未优化四元式列表，按指令在文件中的顺序排列。每次调用重置编号。
-根节点错误、节点不受支持或运算符非法时抛 `IRError`，尽可能附上节点位置。
+根节点错误、节点不受支持或运算符非法时抛 `IRError`，尽可能附上节点位置。独立 IRGen 将 AST 结构错误（`InvalidAST`）按输入错误处理，退出 2。结构正确但运算符不受支持时按生成错误处理，退出 1。
 
 | `op` | `result` | `arg1` | `arg2` | `format()` 示例 |
 | --- | --- | --- | --- | --- |
@@ -293,9 +301,8 @@ python run_all.py --gen lexer|parser [--out DIR]
 - 省略 `SOURCE` 使用 [basic.minic](../tests/mini_c_demo/basic.minic)。此时 `--exec` 默认搭配 [basic.in](../tests/mini_c_demo/basic.in)，预期输出见 [basic.out](../tests/mini_c_demo/basic.out)。显式传入源码时默认输入为空。
 - `--stdin FILE` 覆盖默认输入，每行一个有符号十进制整数，忽略空行及以 `#` 开头的注释行。非法行、单独使用 `--stdin` 或在非 IR 阶段使用 `--exec` 均退出 2。
 - 默认写入 `output/<program>/`。取源文件名去掉最后一个扩展名，将每个不属于 `[0-9A-Za-z_.-]` 的字符替换为 `_`。空名、`.`、`..` 和 `_generated` 需要显式指定 `--out`。`--out DIR` 直接指定最终目录。
-- 一键入口仅保留本次成功阶段的编译产物，失败阶段不写半成品。重跑时只处理本入口管理的产物，不能删除其他文件或覆盖输入。运行时失败仍保留 `run.txt`。
+- 一键入口仅保留本次成功阶段的编译产物，失败阶段不写半成品。清理范围见下文。运行时失败仍保留 `run.txt`。
 - `--gen lexer` 和 `--gen parser` 分别生成词法、语法分析器报告，默认写入 `output/_generated/`。两种报告可共存。`--gen` 不接受源码、`--stage`、`--exec` 或 `--stdin`。
-- 统一入口在输出目录中用 `.run_all_manifest.json` 管理编译产物，两种报告分别使用 `.run_all_lexer_manifest.json` 和 `.run_all_parser_manifest.json`。同名文件未经登记或被手动修改时，改用 `--out` 指定新目录。
 - 渲染示例为 `dot -Tpng output/basic/ast.dot -o output/basic/ast.png`。答辩前准备可展示的 AST 图片。
 
 ### 独立运行
@@ -311,12 +318,29 @@ python -m parser run --grammar rules/grammar.txt --tokens output/basic/tokens.js
 python -m irgen run --ast output/basic/ast.json --out output/basic
 ```
 
-各阶段只写自己的文件。`gen` 省略 `--out` 时写 `output/_generated/`。独立 `run` 省略 `--out` 时，Lexer 按源文件名推导目录，Parser 和 IRGen 用输入 JSON 的父目录名作为程序名，写入 `output/<program>/`。IRGen 的执行选项同上，独立运行未指定输入时使用空输入。
+各阶段只生成本阶段的文件。`gen` 省略 `--out` 时写 `output/_generated/`。独立 `run` 省略 `--out` 时，Lexer 取去掉最后一个扩展名的源文件名，Parser 和 IRGen 取输入 JSON 解析到实际路径后的父目录名。三者使用统一入口的字符替换与保留名规则，写入 `output/<program>/`。
+
+独立 IRGen 支持 `--exec` 和 `--stdin FILE`，未指定输入时使用空输入。执行结果写入 `run.txt`，正常输出不回显到终端。独立运行时应检查每一步的退出码，上一步失败就停止。
+
+### 重跑与文件保护
+
+统一入口和独立入口可以交替使用同一目录。`common.outputs` 先核对输入路径、清单格式与文件的 SHA-256 校验值，再清理本次失效的产物。清理仅限指定输出目录中已登记且内容未变的文件。
+
+| 入口 | 清单 | 重跑时失效的编译产物 |
+| --- | --- | --- |
+| `run_all.py` 编译 | `.run_all_manifest.json` | Token、AST、TAC、执行报告，含本次未请求的后续阶段 |
+| `lexer run` | `.lexer_manifest.json` | Token 及全部下游产物 |
+| `parser run` | `.parser_manifest.json` | AST、TAC、执行报告，保留 Token |
+| `irgen run` | `.irgen_manifest.json` | TAC、执行报告，保留 Token 和 AST |
+
+- 各入口互认以上清单。独立入口接续统一入口时，统一清单保留上游记录。每个阶段先写临时目录，完整后再发布。正常进入编译后若某阶段失败，保留此前成功阶段的文件。
+- 两种生成器报告分别共用 `.run_all_lexer_manifest.json` 和 `.run_all_parser_manifest.json`。两类报告互不清理，也不清理编译产物。
+- 若目标文件与输入冲突、清单损坏、输出路径为符号链接，或要写入的文件未登记、已被手动修改，拒绝覆盖并退出 2。预检查失败时不清理旧产物。旧版独立入口未登记的 AST、报告按用户文件保护，建议使用 `--out` 指定新目录。
 
 ## 9. 联调与验收
 
 [完整样例](../tests/contract/fixtures/demo/) 给出同一程序的源码、Token、AST、TAC 和可选执行结果。
-联调时可直接使用上游的预期文件，不必等待上游实现。JSON 按解析后的结构比较，文本按 LF 统一换行后比较。
+各阶段可直接使用上游预期文件独立测试。JSON 按解析后的结构比较，文本按 LF 统一换行后比较。
 
 例如，可运行以下命令，再将 `output/demo/ir.txt` 与 [预期 TAC](../tests/contract/fixtures/demo/ir.txt) 比较。
 
@@ -353,5 +377,7 @@ write x
 | v0.1 | 定义 Token、AST、IR 和阶段 API |
 | v0.2 | 共享代码迁入 `src/common/`，使用 `common.token` |
 | v0.3（待评审） | 增加 `COMMA`，统一 AST 构造、EOF 与异常，使用 `%tN`，直接输出操作数，执行改为显式 `--exec` |
+
+本次 v0.3 修订明确了关键字构造、深层 JSON、EOF 预检查和输出清单互认规则。旧调用方须按 §3.2 显式传入字段名，旧产物迁移见 §8。
 
 跨阶段变更通过团队评审确认，同步更新 README、[验收用例](design.md#验收用例)、测试数据和受影响的实现。发现契约缺陷时记录影响及迁移方式。

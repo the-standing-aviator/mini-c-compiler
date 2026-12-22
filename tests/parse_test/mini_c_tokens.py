@@ -1,7 +1,6 @@
-"""手搓 Token 流的辅助工具。
+"""语法分析器手工 Token 流的辅助工具。
 
-词法分析器（``src/lexer``，成员 A）尚未落地，本文件让 parser 可以脱离上游自测：
-直接按契约 3.2 节手工构造 ``Token``，位置信息也手写，避免「自测依赖另一个未完成模块」。
+按契约 §3.1 和 §4 构造 Token 并指定行列，使语法测试可以独立检查位置与诊断。
 
 用法::
 
@@ -33,12 +32,12 @@ def t(token_type: str, value: str | None, line: int, column: int) -> Token:
 
 
 def eof(line: int, column: int) -> Token:
-    """构造结束符：契约 3.1 节要求 Token 流最后一个元素是 EOF。"""
+    """构造结束符：契约 §4要求 Token 流最后一个元素是 EOF。"""
     return Token("EOF", None, line, column)
 
 
 def check_stream(tokens: list[Token]) -> list[Token]:
-    """自测用断言：Token 流必须以 EOF 结尾（契约 3.1 节）。"""
+    """自测用断言：Token 流必须以 EOF 结尾（契约 §4）。"""
     assert tokens, "Token 流不能为空"
     assert tokens[-1].type == "EOF", "Token 流必须以 EOF 结尾"
     return tokens

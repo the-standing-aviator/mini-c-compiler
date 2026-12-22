@@ -7,22 +7,23 @@ import re
 from pathlib import Path
 from typing import Any
 
-from common.ast import ASTNode, Program
-from common.instruction import Instruction
-from common.token import (
+from .ast import ASTNode, Program
+from .instruction import Instruction
+from .token import (
     EOF,
     IDENT,
-    KEYWORDS,
     NUMBER,
     TOKEN_LEXEMES,
     TOKEN_TYPES,
     Token,
+    is_identifier,
 )
 
 __all__ = [
     "dump_json",
     "dumps_json",
     "load_json",
+    "decode_deep_json",
     "write_text",
     "write_dot",
     "write_tokens",
@@ -34,7 +35,6 @@ __all__ = [
     "read_ast",
 ]
 
-_IDENT_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 _NUMBER_RE = re.compile(r"[0-9]+")
 _TOKEN_KEYS = frozenset({"type", "value", "line", "column"})
 
@@ -105,9 +105,71 @@ def dump_json(obj: Any, path: str | Path) -> None:
     _write_file(path, text)
 
 
+def decode_deep_json(text: str) -> object:
+    """标准库解码器超出递归深度时，用栈处理容器，标量仍交给标准库。"""
+    decoder = json.JSONDecoder()
+    pos = 0
+
+    def skip_space() -> None:
+        nonlocal pos
+        while pos < len(text) and text[pos] in " \t\r\n":
+            pos += 1
+
+    def take(symbol: str) -> bool:
+        nonlocal pos
+        skip_space()
+        if not text.startswith(symbol, pos):
+            return False
+        pos += 1
+        return True
+
+    def read_value():
+        nonlocal pos
+        if take("{"):
+            return {}
+        if take("["):
+            return []
+        value, pos = decoder.raw_decode(text, pos)
+        return value
+
+    root = read_value()
+    stack = [root] if isinstance(root, (dict, list)) else []
+    while stack:
+        parent = stack[-1]
+        is_object = isinstance(parent, dict)
+        if take("}" if is_object else "]"):
+            stack.pop()
+            continue
+        if parent and not take(","):
+            raise json.JSONDecodeError("缺少逗号", text, pos)
+
+        if is_object:
+            skip_space()
+            if not text.startswith('"', pos):
+                raise json.JSONDecodeError("需要字段名", text, pos)
+            key, pos = decoder.raw_decode(text, pos)
+            if not take(":"):
+                raise json.JSONDecodeError("缺少冒号", text, pos)
+            child = read_value()
+            parent[key] = child
+        else:
+            child = read_value()
+            parent.append(child)
+        if isinstance(child, (dict, list)):
+            stack.append(child)
+
+    skip_space()
+    if pos != len(text):
+        raise json.JSONDecodeError("根节点后有多余内容", text, pos)
+    return root
+
+
 def load_json(path: str | Path) -> Any:
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except RecursionError:
+        return decode_deep_json(text)
 
 
 def write_text(text: str, path: str | Path) -> None:
@@ -142,7 +204,7 @@ def _escape(text: str) -> str:
 
 def _dot_label(node: ASTNode) -> str:
     detail = node.describe()
-    return f"{node.kind}\\n{detail}" if detail else node.kind
+    return f"{node.kind}\n{detail}" if detail else node.kind
 
 
 def ast_to_dot(ast: ASTNode) -> str:
@@ -188,7 +250,9 @@ def _validate_token_dict(item: Any, index: int) -> Token:
     line = item["line"]
     column = item["column"]
 
-    if not isinstance(token_type, str) or token_type not in TOKEN_TYPES:
+    if not isinstance(token_type, str) or (value is not None and not isinstance(value, str)):
+        raise ValueError(f"tokens[{index}] 的 type 必须为字符串，value 必须为字符串或 null")
+    if token_type not in TOKEN_TYPES:
         raise ValueError(f"tokens[{index}] 的 type 非法：{token_type!r}")
     if not isinstance(line, int) or isinstance(line, bool) or line < 1:
         raise ValueError(f"tokens[{index}] 的 line 必须是正整数")
@@ -199,11 +263,7 @@ def _validate_token_dict(item: Any, index: int) -> Token:
         if value is not None:
             raise ValueError(f"tokens[{index}] 的 EOF 词素必须为 null")
     elif token_type == IDENT:
-        if (
-            not isinstance(value, str)
-            or not _IDENT_RE.fullmatch(value)
-            or value in KEYWORDS
-        ):
+        if not is_identifier(value):
             raise ValueError(f"tokens[{index}] 的 IDENT 词素非法：{value!r}")
     elif token_type == NUMBER:
         if not isinstance(value, str) or not _NUMBER_RE.fullmatch(value):

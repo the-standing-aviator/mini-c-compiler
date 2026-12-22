@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from common.ast import (
+from .ast import (
     AST_NODE_KINDS,
     ASTNode,
     Assign,
@@ -18,7 +18,7 @@ from common.ast import (
     Write,
     walk,
 )
-from common.errors import (
+from .errors import (
     CompilerError,
     ErrorRecord,
     IRError,
@@ -26,8 +26,8 @@ from common.errors import (
     ParseError,
     RuntimeIRError,
 )
-from common.instruction import Instruction
-from common.token import (
+from .instruction import Instruction
+from .token import (
     KEYWORDS,
     TOKEN_LEXEMES,
     TOKEN_TYPES,

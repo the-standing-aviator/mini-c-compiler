@@ -21,11 +21,16 @@ class RunAllTests(unittest.TestCase):
         self.cwd = Path(temp.name)
         self.out = self.cwd / "output/basic"
 
-    def cli(self, *args, status=0):
+    def cli(self, *args, status=0, module=None):
         env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
         env.pop("PYTHONPATH", None)
+        entry = [str(ROOT / "run_all.py")]
+        if module:
+            env["PYTHONPATH"] = str(ROOT / "src")
+            entry = ["-m", module]
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "run_all.py"), *map(str, args)],
+            [sys.executable, "-B", *entry, *map(str, args)],
             cwd=self.cwd, env=env, capture_output=True, text=True, encoding="utf-8",
             timeout=15,
         )
@@ -33,6 +38,18 @@ class RunAllTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(bool(result.stderr), bool(status), result.stderr)
         return result
+
+    def lexer(self, source, status=0):
+        return self.cli("run", "--rules", ROOT / "rules/lex_rules.txt", "--source", source,
+                        "--out", self.out, module="lexer", status=status)
+
+    def parser(self, tokens, status=0):
+        return self.cli("run", "--grammar", ROOT / "rules/grammar.txt", "--tokens", tokens,
+                        "--out", self.out, module="parser", status=status)
+
+    def irgen(self):
+        return self.cli("run", "--ast", self.out / "ast.json", "--out", self.out,
+                        "--exec", "--stdin", SAMPLES / "basic.in", module="irgen")
 
     def products(self):
         return {p.name for p in self.out.iterdir() if not p.name.startswith(".")}
@@ -176,3 +193,100 @@ class RunAllTests(unittest.TestCase):
         before = {p.name: p.read_bytes() for p in self.out.iterdir()}
         self.cli(status=2)
         self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+
+    def test_switch_between_pipeline_and_independent_stages(self):
+        self.cli("--exec")
+        expected = {name: (self.out / name).read_bytes() for name in self.products()}
+        self.assertEqual(self.irgen().stdout, "")
+        self.parser(self.out / "tokens.json")
+        self.assertEqual(self.products(), {"tokens.json", "ast.json", "ast.dot"})
+        self.irgen()
+        self.lexer(SAMPLES / "basic.minic")
+        self.assertEqual(self.products(), {"tokens.json"})
+        self.parser(self.out / "tokens.json")
+        self.irgen()
+        self.assertEqual({name: (self.out / name).read_bytes() for name in self.products()}, expected)
+        self.assertEqual(self.cli("--exec").stdout, "14\n")
+
+    def test_failed_independent_stages_invalidate_downstream(self):
+        self.cli("--exec")
+        bad = self.cwd / "incomplete.json"
+        bad.write_text('[{"type":"KW_INT","value":"int","line":1,"column":1},'
+                       '{"type":"EOF","value":null,"line":1,"column":4}]', encoding="utf-8")
+        self.parser(bad, status=1)
+        self.assertEqual(self.products(), {"tokens.json"})
+        self.parser(self.out / "tokens.json")
+        self.irgen()
+        self.lexer(SAMPLES / "error_lex.minic", status=1)
+        self.assertEqual(self.products(), set())
+
+    def test_standalone_preserves_unmanaged_and_edited_files(self):
+        self.out.mkdir(parents=True)
+        tokens = self.out / "tokens.json"
+        tokens.write_bytes(b"keep")
+        self.lexer(SAMPLES / "basic.minic", status=2)
+        self.assertEqual(tokens.read_bytes(), b"keep")
+        self.parser(FIXTURE / "tokens.json")
+        dot = self.out / "ast.dot"
+        dot.write_bytes(b"mine")
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.parser(FIXTURE / "tokens.json", status=2)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+        self.lexer(SAMPLES / "error_lex.minic", status=1)
+        self.assertEqual(dot.read_bytes(), b"mine")
+        self.assertFalse((self.out / "ast.json").exists())
+
+    def test_legacy_ast_without_manifest_is_never_taken_over(self):
+        self.out.mkdir(parents=True)
+        ast = self.out / "ast.json"
+        ast.write_bytes((FIXTURE / "ast.json").read_bytes())
+        self.parser(FIXTURE / "tokens.json", status=2)
+        self.cli("--exec", status=2)
+        self.assertEqual(self.products(), {"ast.json"})
+        self.assertEqual(ast.read_bytes(), (FIXTURE / "ast.json").read_bytes())
+
+    def test_cross_stage_input_and_manifest_protection(self):
+        self.cli("--exec")
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.lexer(self.out / "ir.txt", status=2)
+        self.parser(self.out / ".run_all_manifest.json", status=2)
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir()}, before)
+        corrupt = self.out / ".irgen_manifest.json"
+        corrupt.write_text("{}", encoding="utf-8")
+        self.lexer(SAMPLES / "basic.minic", status=2)
+        for name, data in before.items():
+            self.assertEqual((self.out / name).read_bytes(), data)
+
+    def test_both_report_entry_points_use_same_manifests(self):
+        for kind, option, rules, filename in [
+            ("lexer", "--rules", "lex_rules.txt", "lex_nfa.dot"),
+            ("parser", "--grammar", "grammar.txt", "parse_table.json"),
+        ]:
+            with self.subTest(kind=kind):
+                args = ("gen", option, ROOT / "rules" / rules, "--out", self.out)
+                self.cli(*args, module=kind)
+                self.cli("--gen", kind, "--out", self.out)
+                self.cli(*args, module=kind)
+                path = self.out / filename
+                path.write_bytes(b"edited")
+                self.cli(*args, module=kind, status=2)
+                self.assertEqual(path.read_bytes(), b"edited")
+        self.assertEqual(len(self.products()), 9)
+
+    def test_parser_rejects_deep_invalid_token_json(self):
+        tokens = self.cwd / "deep.json"
+        tokens.write_text("[" * 3000 + "]" * 3000, encoding="utf-8")
+        self.parser(tokens, status=2)
+
+    def test_independent_defaults_use_same_normalized_name(self):
+        folder = self.cwd / "中文示例"
+        folder.mkdir()
+        tokens = folder / "tokens.json"
+        tokens.write_bytes((FIXTURE / "tokens.json").read_bytes())
+        self.cli("run", "--grammar", ROOT / "rules/grammar.txt", "--tokens", tokens, module="parser")
+        out = self.cwd / "output/____"
+        self.assertTrue((out / "ast.json").exists())
+        ast = folder / "ast.json"
+        ast.write_bytes((out / "ast.json").read_bytes())
+        self.cli("run", "--ast", ast, module="irgen")
+        self.assertTrue((out / "ir.txt").exists())

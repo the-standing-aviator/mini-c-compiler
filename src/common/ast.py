@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from typing import Any, ClassVar, Iterator
 
+from .token import is_identifier
+
 __all__ = [
     "ASTNode",
     "Program",
@@ -35,7 +37,7 @@ BINARY_OPERATORS: frozenset[str] = frozenset(
 )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ASTNode:
     """所有 AST 节点的基类。"""
 
@@ -43,6 +45,12 @@ class ASTNode:
     column: int
 
     kind: ClassVar[str] = "ASTNode"
+
+    def __post_init__(self) -> None:
+        if any(type(n) is not int or n < 1 for n in (self.line, self.column)):
+            raise ValueError("AST 行列号必须是正整数")
+        if hasattr(self, "name") and not is_identifier(self.name):
+            raise ValueError(f"{self.kind}.name 不是合法标识符")
 
     # -- 序列化 ---------------------------------------------------------
 
@@ -80,7 +88,7 @@ class ASTNode:
 
     def to_json(self, *, indent: int = 2) -> str:
         # 延迟导入避免 ast 与 serialize 的循环依赖；JSON 文本同样用显式栈生成。
-        from common.serialize import dumps_json
+        from .serialize import dumps_json
 
         return dumps_json(self.to_dict(), indent=indent)
 
@@ -108,9 +116,17 @@ class ASTNode:
         需要子节点时子节点已经存在。
         """
         nodes: list[tuple[type[ASTNode], dict[str, Any]]] = []
-        stack: list[dict[str, Any]] = [data]
+        stack = [(data, False)]
+        active: set[int] = set()
         while stack:
-            current = stack.pop()
+            current, leaving = stack.pop()
+            if leaving:
+                active.remove(id(current))
+                continue
+            if id(current) in active:
+                raise ValueError("AST 包含循环引用")
+            active.add(id(current))
+            stack.append((current, True))
             if not isinstance(current, dict):
                 raise ValueError("AST 节点必须是 JSON 对象")
             kind = current.get("kind")
@@ -150,19 +166,19 @@ class ASTNode:
                 elif spec_kind == "node":
                     if not isinstance(value, dict):
                         raise ValueError(f"字段 {name} 必须是 AST 节点对象")
-                    stack.append(value)
+                    stack.append((value, False))
                 elif spec_kind == "node_or_none":
                     if value is not None:
                         if not isinstance(value, dict):
                             raise ValueError(f"字段 {name} 必须是 AST 节点对象或 null")
-                        stack.append(value)
+                        stack.append((value, False))
                 elif spec_kind == "list":
                     if not isinstance(value, list):
                         raise ValueError(f"字段 {name} 必须是节点列表")
                     for item in value:
                         if not isinstance(item, dict):
                             raise ValueError(f"字段 {name} 必须是节点列表")
-                        stack.append(item)
+                        stack.append((item, False))
                 else:
                     raise ValueError(f"未知的字段规格：{spec_kind}")
             nodes.append((node_cls, current))
@@ -265,7 +281,7 @@ def _node_payload(node: ASTNode) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Program(ASTNode):
     kind: ClassVar[str] = "Program"
     statements: list[ASTNode]
@@ -274,7 +290,7 @@ class Program(ASTNode):
         return f"{len(self.statements)} stmt"
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Block(ASTNode):
     kind: ClassVar[str] = "Block"
     statements: list[ASTNode]
@@ -283,7 +299,7 @@ class Block(ASTNode):
         return f"{len(self.statements)} stmt"
 
 
-@dataclass
+@dataclass(kw_only=True)
 class VarDecl(ASTNode):
     kind: ClassVar[str] = "VarDecl"
     name: str
@@ -293,7 +309,7 @@ class VarDecl(ASTNode):
         return self.name
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Assign(ASTNode):
     kind: ClassVar[str] = "Assign"
     name: str
@@ -303,7 +319,7 @@ class Assign(ASTNode):
         return self.name
 
 
-@dataclass
+@dataclass(kw_only=True)
 class If(ASTNode):
     kind: ClassVar[str] = "If"
     condition: ASTNode
@@ -311,14 +327,14 @@ class If(ASTNode):
     else_branch: ASTNode | None
 
 
-@dataclass
+@dataclass(kw_only=True)
 class While(ASTNode):
     kind: ClassVar[str] = "While"
     condition: ASTNode
     body: ASTNode
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Read(ASTNode):
     kind: ClassVar[str] = "Read"
     name: str
@@ -327,13 +343,13 @@ class Read(ASTNode):
         return self.name
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Write(ASTNode):
     kind: ClassVar[str] = "Write"
     value: ASTNode
 
 
-@dataclass
+@dataclass(kw_only=True)
 class BinaryOp(ASTNode):
     kind: ClassVar[str] = "BinaryOp"
     op: str
@@ -341,7 +357,8 @@ class BinaryOp(ASTNode):
     right: ASTNode
 
     def __post_init__(self) -> None:
-        if self.op not in BINARY_OPERATORS:
+        super().__post_init__()
+        if not isinstance(self.op, str) or self.op not in BINARY_OPERATORS:
             raise ValueError(
                 f"非法的二元运算符 {self.op!r}；允许的取值为 "
                 f"{sorted(BINARY_OPERATORS)}"
@@ -351,7 +368,7 @@ class BinaryOp(ASTNode):
         return self.op
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Identifier(ASTNode):
     kind: ClassVar[str] = "Identifier"
     name: str
@@ -360,10 +377,15 @@ class Identifier(ASTNode):
         return self.name
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Number(ASTNode):
     kind: ClassVar[str] = "Number"
     value: int
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if type(self.value) is not int or self.value < 0:
+            raise ValueError("Number.value 必须是非负整数")
 
     def describe(self) -> str:
         return str(self.value)

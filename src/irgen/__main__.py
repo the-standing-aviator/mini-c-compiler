@@ -4,17 +4,14 @@ import argparse
 from pathlib import Path
 import re
 import sys
-from tempfile import TemporaryDirectory
 
 from common.errors import IRError
-from common.outputs import ManagedOutputs
+from common.outputs import IR, RUN, ManagedOutputs, default_output
 from common.serialize import load_json, write_instructions, write_text
 
-from .ast_input import InvalidAST, decode_deep_json
+from .ast_input import InvalidAST
 from .codegen import generate
 from .interp import RunResult, execute
-
-_OUTPUTS = ("ir.txt", "run.txt")
 
 
 def read_inputs(path: Path | None) -> list[int]:
@@ -41,33 +38,20 @@ def format_report(inputs: list[int], result: RunResult) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _default_dir(ast: Path) -> Path:
-    name = re.sub(r"[^0-9A-Za-z_.-]", "_", ast.resolve().parent.name)
-    if name in ("", ".", "..", "_generated"):
-        raise ValueError("请使用 --out 指定输出目录")
-    return Path("output") / name
-
-
 def _run(args: argparse.Namespace) -> int:
-    out = args.out or _default_dir(args.ast)
-    outputs = ManagedOutputs(out, "irgen", [_OUTPUTS[:1], _OUTPUTS])
-    outputs.prepare(_OUTPUTS if args.execute else _OUTPUTS[:1], [args.ast, args.stdin])
+    out = args.out or default_output(args.ast.resolve().parent.name)
+    outputs = ManagedOutputs(out, "irgen")
+    outputs.prepare(IR + RUN if args.execute else IR, [args.ast, args.stdin])
 
     # 由 generate 区分结构错误和非法运算符，后者需要报告节点位置并退出 1。
-    try:
-        ast = load_json(args.ast)
-    except RecursionError:
-        ast = decode_deep_json(args.ast.read_text(encoding="utf-8"))
+    ast = load_json(args.ast)
     inputs = read_inputs(args.stdin)
     code = generate(ast)
     result = execute(code, inputs) if args.execute else None
-    out.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=out) as temp:
-        stage = Path(temp)
+    with outputs.stage() as stage:
         write_instructions(code, stage / "ir.txt")
         if result is not None:
             write_text(format_report(inputs, result), stage / "run.txt")
-        outputs.publish(stage)
     if result is not None and result.error:
         print(result.error.format(), file=sys.stderr)
         return 1
@@ -78,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m irgen", description=__doc__)
     parser.add_argument("command", choices=["run"])
     parser.add_argument("--ast", required=True, type=Path, help="输入的 AST JSON")
-    parser.add_argument("--out", type=Path, help="输出目录，仅替换本工具生成且未经修改的文件")
+    parser.add_argument("--out", type=Path, help="输出目录，仅替换编译器生成且未经修改的文件")
     parser.add_argument("--exec", dest="execute", action="store_true", help="解释执行 TAC")
     parser.add_argument("--stdin", type=Path, help="每行一个整数的输入文件")
     args = parser.parse_args(argv)

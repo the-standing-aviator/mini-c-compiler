@@ -6,7 +6,7 @@
 
 覆盖点：
 
-1. 契约 4.4 节的示例程序 → AST 逐字段对齐（含 line/column）；
+1. 契约 §9 联调程序的精简版 → AST 逐字段对齐（含 line/column）；
 2. 运算符优先级与左结合；
 3. ``else`` 就近匹配（悬空 else）；
 4. 语法错误的行/列定位与提示文本；
@@ -35,12 +35,12 @@ from mini_c_tokens import check_stream, eof, t  # noqa: E402
 GRAMMAR_PATH = HERE.parents[1] / "rules" / "grammar.txt"
 
 
-# 契约 4.4 节的示例源码（逐字符数出的列号）：
+# 契约 §9 的精简版，省略末尾的 write(x)。完整样例另用 demo 文件验证。
 #   int x = 1;
 #   while (x < 10) {
 #       x = x + 1;
 #   }
-CONTRACT_EXAMPLE_TOKENS = check_stream(
+SHORT_EXAMPLE_TOKENS = check_stream(
     [
         t("KW_INT", "int", 1, 1),
         t("IDENT", "x", 1, 5),
@@ -73,16 +73,16 @@ class ParserManualTokenTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.parser = build_parser(GRAMMAR_PATH)
 
-    # -- 主干：完全对齐契约 4.4 节 --------------------------------------
+    # -- 主干：精简样例与预期 AST 对照 --------------------------------------
 
-    def test_contract_example_matches_documented_ast(self) -> None:
-        ast = self.parser.parse(CONTRACT_EXAMPLE_TOKENS)
-        self.assertEqual(ast.to_dict(), CONTRACT_EXAMPLE_AST)
+    def test_short_example_matches_expected_ast(self) -> None:
+        ast = self.parser.parse(SHORT_EXAMPLE_TOKENS)
+        self.assertEqual(ast.to_dict(), SHORT_EXAMPLE_AST)
 
-    def test_contract_example_survives_json_round_trip(self) -> None:
-        ast = self.parser.parse(CONTRACT_EXAMPLE_TOKENS)
+    def test_short_example_survives_json_round_trip(self) -> None:
+        ast = self.parser.parse(SHORT_EXAMPLE_TOKENS)
         text = json.dumps(ast.to_dict(), ensure_ascii=False, indent=2)
-        self.assertEqual(json.loads(text), CONTRACT_EXAMPLE_AST)
+        self.assertEqual(json.loads(text), SHORT_EXAMPLE_AST)
 
     # -- 表达式：优先级与结合性 -----------------------------------------
 
@@ -134,7 +134,7 @@ class ParserManualTokenTest(unittest.TestCase):
         self.assertEqual(value.left.left, Number(value=1, line=1, column=5))
 
     def test_parentheses_override_precedence(self) -> None:
-        # x = (1 + 2) * 3;  →  ((1 + 2) * 3)，括号不建节点（契约 4.3 节）
+        # x = (1 + 2) * 3;  →  ((1 + 2) * 3)，括号不建节点（契约 §5）
         ast = self.parser.parse(
             check_stream(
                 [
@@ -295,6 +295,12 @@ class ParserManualTokenTest(unittest.TestCase):
         self.assertIsNone(caught.exception.line)
         self.assertIsNone(caught.exception.column)
 
+    def test_stream_validation_precedes_table_lookup(self) -> None:
+        with self.assertRaises(ParseError) as caught:
+            self.parser.parse([t("COMMA", ",", 1, 1)])
+        self.assertIn("缺少 EOF", caught.exception.message)
+        self.assertIn("期望", caught.exception.message)
+
     def test_early_and_extra_eof_are_reported(self) -> None:
         early = [
             t("KW_INT", "int", 1, 1),
@@ -375,10 +381,8 @@ class ParserManualTokenTest(unittest.TestCase):
         self.assertEqual(ast.to_dict(), expected.to_dict())
 
 
-# 契约 4.4 节 AST 示例的逐字段抄录（浮点/整型均按契约原文）。
-# 注意：契约原文给 Block 标注 column 15，但示例源码 `while (x < 10) {` 中 `{` 在第 16 列；
-# 按契约 4.1「取首个 Token 的位置」的规则，这里校正为 16，并在 docs 里提一句。
-CONTRACT_EXAMPLE_AST = {
+# 精简样例的预期 AST。按契约 §5，Block 取左花括号的位置（第 2 行第 16 列）。
+SHORT_EXAMPLE_AST = {
     "kind": "Program",
     "line": 1,
     "column": 1,

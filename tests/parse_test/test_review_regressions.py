@@ -45,6 +45,26 @@ def _expression_tokens(terms: int) -> list[Token]:
     return tokens
 
 
+class GrammarBoundaryTest(unittest.TestCase):
+    def test_wrong_start_symbol_rejected_before_building_table(self) -> None:
+        text = GRAMMAR_PATH.read_text(encoding="utf-8").replace("%start S", "%start StatementList")
+        with tempfile.TemporaryDirectory() as directory:
+            grammar = Path(directory) / "grammar.txt"
+            grammar.write_text(text, encoding="utf-8")
+            with self.assertRaisesRegex(ParseError, "开始符号"):
+                build_parser(grammar)
+
+    def test_decimal_conversion_limit(self) -> None:
+        limit = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+        if not limit:
+            self.skipTest("当前 Python 未限制十进制整数位数")
+        tokens = _expression_tokens(1)
+        tokens[2] = Token("NUMBER", "9" * (limit + 1), 1, 7)
+        with self.assertRaisesRegex(ParseError, "整数字面量过长") as error:
+            build_parser(GRAMMAR_PATH).parse(tokens)
+        self.assertEqual((error.exception.line, error.exception.column), (1, 7))
+
+
 class DeepAstRegressionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

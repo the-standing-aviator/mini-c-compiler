@@ -1,10 +1,10 @@
 # Mini-C 生成器设计与验收
 
-[接口契约](interface_contract.md)规定各阶段交换的数据和错误行为。本页记录规则输入格式、算法选择、生成器报告与联调方法。以下为设计目标，实际进度见 [README](../README.md)。
+[接口契约](interface_contract.md)规定各阶段交换的数据和错误行为。本页记录规则输入格式、算法选择、生成器报告与联调方法。快速运行方法见 [README](../README.md)。
 
 ## 词法规则
 
-`rules/lex_rules.txt` 每行写 `类型 模式 [优先级]`。类型取自契约 §4，优先级为十进制整数，默认 0。
+`rules/lex_rules.txt` 每行写 `类型 模式 [优先级]`。类型取自契约 §4，优先级为非负十进制整数（`[0-9]+`），默认 0。不接受符号、下划线或非 ASCII 数字。
 空行忽略。引号和字符类外，未转义的 `#` 开始行尾注释，空白分隔字段，模式内部的连接直接相邻书写。
 
 ```text
@@ -24,12 +24,14 @@ COMMA       ","
 | `r*` `r+` `r?` | 闭包、正闭包、可选 |
 | `r1\|r2` | 选择 |
 | `(r)` | 分组 |
+| `.` | 匹配除 LF 外的单个字符 |
+| `\r`、`\xHH` | 回车、两位十六进制码点对应的字符 |
 
 不支持 `{n,m}`、锚点、反向引用；需要定长重复时手写或用 `?` 组合。
 
 ### 从模式生成扫描器
 
-1. 用 Thompson 算法构造 NFA，保留接受状态对应的类型、规则行和优先级。空白由扫描器统一跳过，`EOF` 由扫描器追加，二者都不能作为文件规则。拒绝 `[0-9]*` 等可空模式，保证每次匹配都前进。
+1. 用 Thompson 算法构造 NFA，保留接受状态对应的类型、规则行和优先级。扫描器在每次匹配前跳过空格、Tab 和换行。只含这些空白的模式虽可建表，但扫描时不会命中。`EOF` 由扫描器追加，禁止写成文件规则。拒绝 `[0-9]*` 等可空模式，保证每次匹配都前进。
 2. 用子集构造法生成 DFA。在同一接受状态中选优先级最高的规则。最高优先级并列且类型不同时报告冲突。关键字优先级高于 `IDENT`。
 3. 按接受类型和优先级区分初始等价类，再按转移细分。最小化前后的扫描结果必须一致，不能把接受不同 Token 的状态合并。
 4. 扫描时保留最近一次可接受的位置。最长匹配先于优先级，因此 `intx` 是一个标识符，`==` 是一个关系运算符。
@@ -81,7 +83,7 @@ COMMA       ","
 - 规则构造错误（非法模式、可空模式、未知类型、优先级冲突）统一抛 `LexError`，错误记录携带规则行号；运行期不可识别字符的 `lexeme` 为具体字符。
 - 规则字段拆分识别引号、字符类和反斜杠转义，`"a b"` 作为一个字段，空格属于模式本身。
 - 位置跟踪把 `\n`、`\r\n`、`\r` 各算一次换行，Tab 和其他字符各算 1 列；EOF 位置是扫描完尾部空白后的光标位置。
-- `lexer run` 写 `tokens.json` 时同时写 `.lexer_manifest.json` 记录文件哈希；失败时只删除清单哈希仍匹配的旧 `tokens.json`，用户自行创建或修改过的同名文件保留。输出路径与源文件或规则文件相同时退出 2，不写入。`gen` 写报告前也检查与规则文件的路径冲突。
+- `lexer run` 将 `tokens.json` 登记在 `.lexer_manifest.json`。重新分析会让同目录的旧 Token 和下游产物失效。各入口统一按[重跑与文件保护](interface_contract.md#重跑与文件保护)检查输入冲突、清单和文件哈希。
 - 词法测试位于 `tests/lex_test/`，覆盖正则解析、规则校验、自动机构造、扫描、报告和独立入口；阶段接口测试位于 `tests/contract/test_lexer_contract.py`。
 
 ## 语法规则
@@ -89,7 +91,7 @@ COMMA       ","
 `rules/grammar.txt` 按任务书附录顺序录入全部 37 条产生式。每行一条，编号由出现顺序决定，从 1 开始。
 两种箭头 `->` 和 `::=` 等价。右部符号用空白分隔，空右部、`ε` 和 `epsilon` 均表示空产生式。
 `#` 开始行尾注释，空行忽略。标题、原编号和 `/* ... */` 说明需删除或改成 `#` 注释。
-第一条有效行可为 `%start S`，默认开始符号取第一条产生式左部。
+可用一条 `%start` 指令指定开始符号，默认取第一条产生式左部。底层文法读取与建表函数可用于其他文法。`build_parser`、`parser gen` 和 `parser run` 使用按编号绑定的 Mini-C 语义动作，建表前检查开始符号为 `S`，并核对 37 条产生式的内容和顺序。
 
 ```text
 %start S
@@ -132,7 +134,7 @@ StatementList -> ε
     {"id": 4, "lhs": "StatementList", "rhs": []}
   ],
   "action": {
-    "0": {"int": {"action": "shift", "to": 5}, "$": {"action": "reduce", "prod": 4}},
+    "0": {"int": {"action": "shift", "to": 12}, "$": {"action": "reduce", "prod": 4}},
     "1": {"$": {"action": "accept"}},
     "2": {"$": {"action": "reduce", "prod": 1}},
     "71": {"else": {"action": "shift", "to": 75}}
@@ -142,7 +144,7 @@ StatementList -> ε
 }
 ```
 
-表的行键是状态号的十进制字符串，目标状态和产生式编号是整数。缺少 ACTION 表项表示语法错误。空产生式的右部是空数组。冲突报告保留状态、符号、候选动作及决议。
+本例按仓库当前建表顺序编号。状态 0 遇到 `int` 移进状态 12，归约出 `VarDecl` 后从状态 0 转到状态 5。表的行键是状态号的十进制字符串，目标状态和产生式编号是整数。缺少 ACTION 表项表示语法错误。空产生式的右部是空数组。冲突报告保留状态、符号、候选动作及决议。
 
 ### 归约动作
 
@@ -256,11 +258,11 @@ L1:
 
 ### 输出文件与错误处理
 
-普通 AST 文件通过公共函数 `load_json` 读取。若 JSON 嵌套过深触发 `RecursionError`，IRGen 改用显式栈跟踪尚未结束的对象和数组，字段名和标量仍由标准库解码。校验时，栈中每层记录当前节点和子节点迭代器，保证按原顺序报告首个错误。若子节点指回当前路径上的祖先，校验会报告循环引用。
+Token 和 AST 文件通过公共函数 `load_json` 读取。若 JSON 嵌套过深触发 `RecursionError`，`common.serialize` 改用显式栈跟踪尚未结束的对象和数组，字段名和标量仍由标准库解码。IRGen 校验时，栈中每层记录当前节点和子节点迭代器，保证按原顺序报告首个错误。若子节点指回当前路径上的祖先，校验会报告循环引用。
 
 独立运行 IRGen 时，`ir.txt` 每行保存一条未经优化的三地址指令。若增加优化，保留这份原始结果供联调。启用 `--exec` 后，`run.txt` 记录输入、输出、用户变量和步数。除零、输入不足、读取未初始化变量或执行步数超限时，`RunResult.error` 保存错误记录，运行报告保留出错前的结果并追加 `# error`。
 
-命令行入口在 `.irgen_manifest.json` 中记录本次生成的文件名和 SHA-256 校验值。重跑前先检查输入路径，再清理清单中内容未变的旧产物。若要写入的位置已有未经登记或被手动修改的文件，入口会拒绝覆盖，可用 `--out` 指定其他目录。该清单只管理 `ir.txt` 和 `run.txt`。
+独立 IRGen 在 `.irgen_manifest.json` 中记录本次生成的文件名和 SHA-256 校验值。重跑前先检查输入路径，再清理清单中内容未变的旧产物。若要写入的位置已有未经登记或被手动修改的文件，入口会拒绝覆盖，可用 `--out` 指定其他目录。该清单只管理 `ir.txt` 和 `run.txt`。
 
 在仓库根目录用 PowerShell 运行以下命令，可用[预置 AST](../tests/ir_test/fixtures/basic/ast.json) 单独验证上述执行过程。全流程联调见[接口契约第 8 节](interface_contract.md#独立运行)。
 
@@ -274,7 +276,7 @@ python -m unittest discover -s tests/ir_test -v
 
 ## 验收用例
 
-以下是待实现的检查项。[demo 样例](../tests/contract/fixtures/demo/) 的文件给出预期值，禁止用待测程序的当次输出覆盖它们。
+以下用例对应词法、语法、中间代码和契约测试。[demo 样例](../tests/contract/fixtures/demo/) 的文件给出预期值，禁止用待测程序的当次输出覆盖它们。
 
 | 编号 | 输入或操作 | 预期结果 |
 | --- | --- | --- |
@@ -286,10 +288,19 @@ python -m unittest discover -s tests/ir_test -v
 | C6 | [basic.minic](../tests/mini_c_demo/basic.minic) 与 [basic.in](../tests/mini_c_demo/basic.in) | 覆盖声明、赋值、分支、循环及输入输出。执行扩展按 [basic.out](../tests/mini_c_demo/basic.out) 检查 |
 | C7 | `@`、`int x`、`int x,y;`、损坏的 JSON | 依次为词法错误、EOF 处语法错误、逗号处语法错误、输入格式错误。退出码为 1、1、1、2 |
 | C8 | 生成器报告 | 对比最小化前后扫描结果，检查 DFA 标志、ACTION/GOTO、唯一的悬空 else 冲突 |
-| C9 | 连续运行同一实例、独立运行各阶段 | 编号重置，内存传递与 JSON 传递结果一致，失败后无旧的下游产物 |
+| C9 | 连续运行同一实例、独立运行各阶段 | 编号重置，内存传递与 JSON 传递结果一致，编译失败后同目录没有未修改且已登记的旧下游产物 |
 | C10 | 解释扩展执行 demo，预算 49 与 48 | 前者成功输出 10，后者在最后一条 `write` 前超限 |
 
-答辩另准备 `nested.minic`（嵌套 if、while 和悬空 else）、`error_lex.minic`、`error_parse.minic`，并现场展示生成器、Token、AST 图片和 TAC。解释器可用时附加执行演示。
+在项目根目录分目录运行测试，避免根目录自动发现漏掉子目录中的用例。
+
+```powershell
+python -m unittest discover -s tests/lex_test
+python -m unittest discover -s tests/parse_test
+python -m unittest discover -s tests/ir_test
+python -m unittest discover -s tests/contract
+```
+
+答辩可用 `nested.minic` 展示嵌套控制流和悬空 `else`，用 `error_lex.minic`、`error_parse.minic` 展示错误定位。
 
 ## 团队协作
 

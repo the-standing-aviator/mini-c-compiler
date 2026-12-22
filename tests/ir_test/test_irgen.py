@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT / "src"))
 import common
 from common import serialize
 from irgen import IRError, IRGenerator, Instruction, generate
-from irgen.ast_input import decode_deep_json
 from irgen.interp import execute
 
 DEMO = ROOT / "tests/contract/fixtures/demo"
@@ -155,10 +154,10 @@ class CodegenTests(unittest.TestCase):
 
     def test_iterative_json_decoder_handles_strings_and_rejects_bad_syntax(self):
         data = {"name": '括号 []{}、引号 "、换行\n', "values": [1, None, {}, [], False]}
-        self.assertEqual(decode_deep_json(json.dumps(data, indent=2)), data)
+        self.assertEqual(serialize.decode_deep_json(json.dumps(data, indent=2)), data)
         for text in ('{"key" 1}', '{"key":1,}', '[1,]', '[1 2]', '{"x":[]', '{}[]', '[}'):
             with self.subTest(text=text), self.assertRaises(json.JSONDecodeError):
-                decode_deep_json(text)
+                serialize.decode_deep_json(text)
 
     def test_nested_control_flow_and_namespaces(self):
         # 外层 if 的标签先分配，内层 while 的标签先定义。
@@ -213,6 +212,8 @@ class CodegenTests(unittest.TestCase):
     def test_invalid_nodes_and_error_recovery(self):
         generator = IRGenerator()
         for ast in (None, number(1), program(node("Return")), program(write(number(True))),
+                    program(write(number(-1))), program(node("Read", name="if")),
+                    program(node("Read", name="a.b")), program(node("Read", name="x", line=0)),
                     program(write(node("Read", name="x"))), program(node("Read", name="%t0"))):
             with self.subTest(ast=ast), self.assertRaises(IRError):
                 generator.generate(ast)

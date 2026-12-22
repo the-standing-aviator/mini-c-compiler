@@ -46,3 +46,5 @@ python run_all.py --exec
 | 编译并执行指定程序 | `python run_all.py tests/mini_c_demo/nested.minic --exec` |
 
 指定源码后，含 `read` 的程序需用 `--stdin 文件路径` 提供输入，每行一个整数。可用 `--out 目录` 更改输出位置。
+
+同一目录重跑时，编译器会清理本阶段及下游未被修改的旧产物。若提示同名文件冲突，可用 `python run_all.py --exec --out output/demo-new` 改到新目录，保留原文件。

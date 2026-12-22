@@ -9,11 +9,11 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
 from common.errors import ParseError
+from common.outputs import AST, REPORTS, ManagedOutputs, default_output
 from common.serialize import (
     dump_json,
     read_tokens,
@@ -25,29 +25,6 @@ from common.serialize import (
 from .parser import build_parser
 
 __all__ = ["main"]
-
-
-def _same_file(first: Path, second: Path) -> bool:
-    """判断两个路径是否指向同一个文件（兼容相对路径、大小写与符号链接）。"""
-    try:
-        if first.exists() and second.exists() and os.path.samefile(first, second):
-            return True
-    except OSError:
-        pass
-    try:
-        return first.resolve() == second.resolve()
-    except OSError:
-        return False
-
-
-def _reject_output_conflicts(outputs: list[Path], inputs: list[Path]) -> None:
-    for output in outputs:
-        for source in inputs:
-            if _same_file(output, source):
-                raise ValueError(
-                    f"输出文件 {output} 与输入/文法文件 {source} 冲突，"
-                    "已中止（不会覆盖输入）"
-                )
 
 
 def _build_argument_parser() -> argparse.ArgumentParser:
@@ -70,37 +47,28 @@ def _build_argument_parser() -> argparse.ArgumentParser:
 
 def _run_gen(args: argparse.Namespace) -> int:
     out_dir = Path(args.out) if args.out else Path("output") / "_generated"
-    outputs = [
-        out_dir / "first_follow.txt",
-        out_dir / "lr0_items.txt",
-        out_dir / "parse_table.json",
-        out_dir / "parse_conflicts.txt",
-    ]
-    _reject_output_conflicts(outputs, [Path(args.grammar)])
+    outputs = ManagedOutputs(out_dir, "run_all_parser")
+    outputs.prepare(REPORTS["parser"], [Path(args.grammar)])
     analysis_parser = build_parser(args.grammar)
-    write_text(analysis_parser.first_follow_text(), outputs[0])
-    write_text(analysis_parser.lr0_items_text(), outputs[1])
-    dump_json(analysis_parser.parse_table_dict(), outputs[2])
-    write_text(analysis_parser.conflicts_text(), outputs[3])
+    with outputs.stage() as stage:
+        write_text(analysis_parser.first_follow_text(), stage / "first_follow.txt")
+        write_text(analysis_parser.lr0_items_text(), stage / "lr0_items.txt")
+        dump_json(analysis_parser.parse_table_dict(), stage / "parse_table.json")
+        write_text(analysis_parser.conflicts_text(), stage / "parse_conflicts.txt")
     return 0
 
 
-def _default_run_output(tokens_path: str) -> Path:
-    program_name = Path(tokens_path).resolve().parent.name or "program"
-    return Path("output") / program_name
-
-
 def _run_run(args: argparse.Namespace) -> int:
-    out_dir = Path(args.out) if args.out else _default_run_output(args.tokens)
-    outputs = [out_dir / "ast.json", out_dir / "ast.dot"]
-    _reject_output_conflicts(
-        outputs, [Path(args.grammar), Path(args.tokens)]
-    )
-    tokens = read_tokens(args.tokens)
+    tokens_path = Path(args.tokens)
+    out = Path(args.out) if args.out else default_output(tokens_path.resolve().parent.name)
+    outputs = ManagedOutputs(out, "parser")
+    outputs.prepare(AST, [Path(args.grammar), tokens_path])
+    tokens = read_tokens(tokens_path)
     analysis_parser = build_parser(args.grammar)
     ast = analysis_parser.parse(tokens)
-    write_ast(ast, outputs[0])
-    write_ast_dot(ast, outputs[1])
+    with outputs.stage() as stage:
+        write_ast(ast, stage / "ast.json")
+        write_ast_dot(ast, stage / "ast.dot")
     return 0
 
 

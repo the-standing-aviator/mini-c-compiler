@@ -138,7 +138,7 @@ class RuleValidationTest(_TempRulesMixin, unittest.TestCase):
             self._load("EOF a\n")
 
     def test_invalid_priority(self) -> None:
-        for text in ["IDENT a x\n", "IDENT a -1\n"]:
+        for text in ["IDENT a x\n", "IDENT a -1\n", "IDENT a 1_0\n", "IDENT a +2\n"]:
             with self.subTest(text=text):
                 with self.assertRaises(LexError):
                     self._load(text)

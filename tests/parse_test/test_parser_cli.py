@@ -1,4 +1,4 @@
-"""``python -m parser`` 生成器/分析器命令行自测（使用 mock，不落盘）。"""
+"""``python -m parser`` 生成器/分析器命令行自测（临时目录）。"""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 import parser.__main__ as cli  # noqa: E402
+from common.ast import Program  # noqa: E402
 from common.serialize import write_tokens  # noqa: E402
 from common.token import Token  # noqa: E402
 from parser.errors import ParseError  # noqa: E402
@@ -22,6 +23,11 @@ GRAMMAR = HERE.parents[1] / "rules" / "grammar.txt"
 
 
 class ParserCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = temp.name
+
     def test_gen_writes_four_reports(self) -> None:
         fake_parser = mock.Mock()
         fake_parser.first_follow_text.return_value = "FIRST"
@@ -30,10 +36,10 @@ class ParserCliTest(unittest.TestCase):
         fake_parser.conflicts_text.return_value = "无冲突"
         with (
             mock.patch.object(cli, "build_parser", return_value=fake_parser),
-            mock.patch.object(cli, "write_text") as write_text,
-            mock.patch.object(cli, "dump_json") as dump_json,
+            mock.patch.object(cli, "write_text", wraps=cli.write_text) as write_text,
+            mock.patch.object(cli, "dump_json", wraps=cli.dump_json) as dump_json,
         ):
-            rc = cli.main(["gen", "--grammar", "g", "--out", "out"])
+            rc = cli.main(["gen", "--grammar", "g", "--out", self.out])
         self.assertEqual(rc, 0)
         self.assertEqual(write_text.call_count, 3)
         self.assertEqual(dump_json.call_count, 1)
@@ -46,16 +52,16 @@ class ParserCliTest(unittest.TestCase):
 
     def test_run_writes_ast_and_dot(self) -> None:
         fake_parser = mock.Mock()
-        fake_ast = object()
+        fake_ast = Program(line=1, column=1, statements=[])
         fake_parser.parse.return_value = fake_ast
         with (
             mock.patch.object(cli, "read_tokens", return_value=[]),
             mock.patch.object(cli, "build_parser", return_value=fake_parser),
-            mock.patch.object(cli, "write_ast") as write_ast,
-            mock.patch.object(cli, "write_ast_dot") as write_ast_dot,
+            mock.patch.object(cli, "write_ast", wraps=cli.write_ast) as write_ast,
+            mock.patch.object(cli, "write_ast_dot", wraps=cli.write_ast_dot) as write_ast_dot,
         ):
             rc = cli.main(
-                ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", "out"]
+                ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", self.out]
             )
         self.assertEqual(rc, 0)
         self.assertEqual(write_ast.call_count, 1)
@@ -66,7 +72,7 @@ class ParserCliTest(unittest.TestCase):
     def test_malformed_json_exits_2(self) -> None:
         with mock.patch.object(cli, "read_tokens", side_effect=ValueError("bad json")):
             rc = cli.main(
-                ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", "out"]
+                ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", self.out]
             )
         self.assertEqual(rc, 2)
 
@@ -78,7 +84,7 @@ class ParserCliTest(unittest.TestCase):
             mock.patch.object(cli, "build_parser", return_value=fake_parser),
         ):
             rc = cli.main(
-                ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", "out"]
+                ["run", "--grammar", "g", "--tokens", "tokens.json", "--out", self.out]
             )
         self.assertEqual(rc, 1)
 

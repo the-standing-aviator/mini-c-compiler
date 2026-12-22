@@ -31,6 +31,7 @@ class LexerCliTest(unittest.TestCase):
             self.assertEqual(
                 names,
                 {
+                    ".run_all_lexer_manifest.json",
                     "lex_nfa.dot",
                     "lex_dfa_raw.json",
                     "lex_dfa.json",
@@ -38,6 +39,20 @@ class LexerCliTest(unittest.TestCase):
                     "lex_report.txt",
                 },
             )
+
+    def test_invalid_rules_invalidate_only_managed_reports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            rules = out / "rules.txt"
+            rules.write_bytes(RULES.read_bytes())
+            args = ["gen", "--rules", str(rules), "--out", directory]
+            self.assertEqual(main(args), 0)
+            (out / "lex_report.txt").write_bytes(b"keep")
+            rules.write_bytes(b"EOF x")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(args), 1)
+            self.assertEqual({p.name for p in out.iterdir()}, {"rules.txt", "lex_report.txt"})
+            self.assertEqual((out / "lex_report.txt").read_bytes(), b"keep")
 
     def test_run_writes_tokens(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

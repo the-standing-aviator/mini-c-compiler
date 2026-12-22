@@ -7,7 +7,7 @@
     <Token 类型>  <匹配模式>  [优先级]
 
 * 类型取自契约 §4，``EOF`` 不能写成规则；
-* 优先级为十进制整数，缺省为 0；
+* 优先级为非负十进制整数，缺省为 0；
 * 空行忽略；引号和字符类之外，未转义的 ``#`` 开始行尾注释；
 * 规则格式、优先级冲突等在构造阶段以 :class:`LexError` 报告，并指出规则行。
 """
@@ -168,17 +168,16 @@ def load_rules(rules_path: str | Path) -> list[LexRule]:
             raise _rule_error(f"未知的 Token 类型 {token_type!r}（见契约 §4）", line_no)
 
         if len(parts) == 3:
+            if not re.fullmatch(r"[0-9]+", parts[2]):
+                raise _rule_error("优先级必须是非负十进制整数", line_no)
             try:
                 priority = int(parts[2])
             except ValueError as exc:
                 raise _rule_error(
-                    f"优先级必须是整数，实际为 {parts[2]!r}", line_no
+                    "优先级超出 Python 的十进制整数转换限制", line_no
                 ) from exc
         else:
             priority = 0
-
-        if priority < 0:
-            raise _rule_error("优先级不能为负数", line_no)
 
         try:
             regex = parse_regex(pattern)

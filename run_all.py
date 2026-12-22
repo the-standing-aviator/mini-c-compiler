@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-import re
 import sys
 from tempfile import TemporaryDirectory
 
@@ -15,7 +14,7 @@ DEMO = ROOT / "tests" / "mini_c_demo"
 sys.path.insert(0, str(ROOT / "src"))
 
 from common.errors import CompilerError
-from common.outputs import ManagedOutputs
+from common.outputs import EXECUTION, REPORTS, STAGES, ManagedOutputs, default_output
 from common.serialize import (
     write_ast, write_ast_dot, write_instructions, write_text, write_tokens,
 )
@@ -26,18 +25,6 @@ from lexer import build_lexer
 from lexer.__main__ import main as lexer_main
 from parser import build_parser
 from parser.__main__ import main as parser_main
-
-
-# 每个阶段都包含此前阶段的结果，执行报告仅在 --exec 时生成。
-LEXER_FILES = ("tokens.json",)
-PARSER_FILES = LEXER_FILES + ("ast.json", "ast.dot")
-IR_FILES = PARSER_FILES + ("ir.txt",)
-STAGES = {"lexer": LEXER_FILES, "parser": PARSER_FILES, "irgen": IR_FILES}
-EXECUTION = IR_FILES + ("run.txt",)
-REPORTS = {
-    "lexer": ("lex_nfa.dot", "lex_dfa_raw.json", "lex_dfa.json", "lex_dfa.dot", "lex_report.txt"),
-    "parser": ("first_follow.txt", "lr0_items.txt", "parse_table.json", "parse_conflicts.txt"),
-}
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -59,33 +46,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def _default_dir(source: Path) -> Path:
-    stem = source.name.rsplit(".", 1)[0]
-    name = re.sub(r"[^0-9A-Za-z_.-]", "_", stem)
-    if name in ("", ".", "..", "_generated"):
-        raise ValueError("无法从源文件名推导输出目录，请用 --out 指定")
-    return Path("output") / name
-
-
 def _reports(kind: str, out: Path) -> int:
-    # 两种报告共用目录，各自维护清单，重跑其中一种时保留另一种。
-    outputs = ManagedOutputs(out, f"run_all_{kind}", [REPORTS[kind]])
-    outputs.prepare(REPORTS[kind], [LEX_RULES, GRAMMAR])
-    out.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=out) as temp:
-        if kind == "lexer":
-            status = lexer_main(["gen", "--rules", str(LEX_RULES), "--out", temp])
-        else:
-            status = parser_main(["gen", "--grammar", str(GRAMMAR), "--out", temp])
-        if status:
-            return status
-        outputs.publish(Path(temp))
-    print(f"报告目录 {out}")
-    return 0
+    # 直接复用独立入口，报告和清单只发布一次。
+    if kind == "lexer":
+        status = lexer_main(["gen", "--rules", str(LEX_RULES), "--out", str(out)])
+    else:
+        status = parser_main(["gen", "--grammar", str(GRAMMAR), "--out", str(out)])
+    if not status:
+        print(f"报告目录 {out}")
+    return status
 
 
 def _compile(source: Path, out: Path, args: argparse.Namespace) -> int:
-    outputs = ManagedOutputs(out, "run_all", [*STAGES.values(), EXECUTION])
+    outputs = ManagedOutputs(out, "run_all")
     required = EXECUTION if args.execute else STAGES[args.stage]
     outputs.prepare(required, [source, args.stdin, LEX_RULES, GRAMMAR])
     inputs = read_inputs(args.stdin)
@@ -137,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.execute and args.source is None and args.stdin is None:
             args.stdin = DEMO / "basic.in"
         source = args.source or DEMO / "basic.minic"
-        out = args.out or _default_dir(source)
+        out = args.out or default_output(source.name.rsplit(".", 1)[0])
         status = _compile(source, out, args)
         if status == 0 and not args.execute:
             print(f"已在 {out} 生成 {', '.join(STAGES[args.stage])}")
